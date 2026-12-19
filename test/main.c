@@ -1,4 +1,4 @@
-/* Pruefstand fuer Ti84 1.8: uebersetzt den Rechenkern
+/* Pruefstand fuer Ti84 1.9: uebersetzt den Rechenkern
  * (Ti84/tlogic.goh) mit gcc und prueft Mathematik, Parser,
  * komplexe Zahlen, Listen, Statistik/Regression, Matrizen,
  * Verteilungen, Graphen-CALC, TVM, Einheiten, Periodensystem,
