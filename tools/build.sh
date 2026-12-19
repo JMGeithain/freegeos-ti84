@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ti84 1.8 bauen (Normal- und EC-Fassung).
+# Ti84 1.9 bauen (Normal- und EC-Fassung).
 #
 # Ablauf: Quellen in den pcgeos-Baum kopieren, Objekte bauen,
 # Stub-Referenzen umbenennen (rename_stubs.py, sonst linkt

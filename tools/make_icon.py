@@ -3,8 +3,12 @@
 Display (Parabel), blauer 2nd- und gruener ALPHA-Taste und
 Tastenfeld, Punkt fuer Punkt in den 16 GEOS-Farben.
 Erzeugt Ti84/ticon.goh (gross 64x40, normal 48x30, klein
-32x20, Mini 15x15), Ti84/tlogo.goh (72x72 fuer Info),
-icon/ti84-64x40.pcx und icon/vorschau.png.
+32x20, Mini 15x15), icon/ti84-64x40.pcx und
+icon/vorschau.png. Ti84/tlogo.goh (Johannes' JME-Logo
+72x72 fuer die Infobox, seit 1.9) wird NICHT erzeugt:
+Die Datei ist bytegleich aus GeoLemminge/GeoDrum
+(glogo.goh) uebernommen und darf hier nicht
+ueberschrieben werden.
 Aufruf: python3 make_icon.py"""
 import os
 from PIL import Image
@@ -96,15 +100,9 @@ for name,size,style,W,H in SIZES:
                  '%s,\n\tGSEndString()\n    }\n}\n\n'%(name,size,style,W,H,len(d)+6,W,H,fmt(d)))
 open(os.path.join(here,'..','Ti84','ticon.goh'),'w').write(''.join(parts))
 
-# Logo 72x72 fuer das Info-Fenster, gleiches Motiv groesser
-img=icon(72,72); d=bitmap(img)
-logo=('/* Erzeugt von tools/make_icon.py - Ti84-Logo fuer Info */\n\n'
-      '@visMoniker GAboutLogo = {\n    size = standard;\n    style = icon;\n'
-      '    color = color8;\n    aspectRatio = normal;\n    cachedSize = 72, 72;\n'
-      '    gstring {\n        GSDrawBitmapAtCP (%d),\n'
-      '        Bitmap (72, 72, BMC_UNCOMPACTED, (BMF_4BIT | BMT_MASK)),\n'
-      '%s,\n        GSEndString()\n    }\n}\n'%(len(d)+6,fmt(d)))
-open(os.path.join(here,'..','Ti84','tlogo.goh'),'w').write(logo)
+# Kein Logo mehr erzeugen (1.9): In der Infobox steht
+# Johannes' JME-Logo (Ti84/tlogo.goh, bytegleich aus
+# GeoLemminge/GeoDrum), nicht mehr das Rechner-Bild.
 
 pal=Image.new('P',(64,40)); flat=[]
 for c in GEOS: flat+=list(c)
@@ -122,4 +120,4 @@ for bg in ((255,255,255),(170,170,170)):
 prev=Image.new('RGB',(row[0].width,340))
 prev.paste(row[0],(0,0)); prev.paste(row[1],(0,170))
 prev.save(os.path.join(here,'..','icon','vorschau.png'))
-print('ticon.goh, tlogo.goh, ti84-64x40.pcx und vorschau.png geschrieben')
+print('ticon.goh, ti84-64x40.pcx und vorschau.png geschrieben (tlogo.goh = JME-Logo, unveraendert)')
