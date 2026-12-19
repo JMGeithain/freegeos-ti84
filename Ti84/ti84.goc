@@ -1,6 +1,15 @@
 /***********************************************************************
  *
- *  PROJEKT:   Ti84 1.8 fuer FreeGEOS
+ *  PROJEKT:   Ti84 1.9 fuer FreeGEOS
+ *
+ *  Neu in 1.9 (Johannes' Wunsch, 20.12.2026): Sein
+ *  JME-Logo in der Infobox, wie in seinen anderen
+ *  Programmen (tlogo.goh bytegleich aus GeoLemminge/
+ *  GeoDrum uebernommen, 72 x 72, nur Schwarz/Weiss/
+ *  Dunkelgrau - vorher stand dort ein Rechner-Bild).
+ *  Copyright-Zeile jetzt "2026 (c) by Moellerjaner /
+ *  Johannes Moeller, Syhra". Sonst keine Aenderung,
+ *  Version "RAD 1.9" im LCD.
  *
  *  Neu in 1.8 (Johannes' Rueckmeldung zu 1.7,
  *  19.12.2026): Rechnung bestaetigt (1+1 = 2, 1690,
@@ -342,8 +351,12 @@ enum {
     HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
-/* Info-Dialog: modal, ESC schliesst (OK mit IC_OK und
- * ESC-Kuerzel, wie bei GTSFree 1.3 gelernt). */
+/* Info-Dialog wie bei Johannes' anderen Programmen:
+ * modal, mit seinem JME-Logo (1.9, tlogo.goh), Version
+ * und OK; ESC schliesst ihn (OK mit IC_OK und ESC-
+ * Kuerzel, wie bei GTSFree 1.3 gelernt). Mit 72 Pixel
+ * Logo bleibt der Dialog auch auf 640 x 480 voll-
+ * staendig sichtbar. */
 @object GenInteractionClass GAboutDialog = {
     GI_visMoniker = "Info \237ber Ti84";
     GI_comp = @GAboutLine1, @GAboutLine2, @GAboutLogoGlyph,
@@ -353,10 +366,10 @@ enum {
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass GAboutLine1 = { GI_visMoniker = "Ti84"; }
-@object GenGlyphClass GAboutLine2 = { GI_visMoniker = "Version 1.8"; }
+@object GenGlyphClass GAboutLine2 = { GI_visMoniker = "Version 1.9"; }
 @object GenGlyphClass GAboutLogoGlyph = { GI_visMoniker = list { @GAboutLogo }; }
 @object GenGlyphClass GAboutLine4 = { GI_visMoniker = "Grafikrechner f\237r FreeGEOS"; }
-@object GenGlyphClass GAboutLine5 = { GI_visMoniker = "2026 \251 Johannes M\232ller"; }
+@object GenGlyphClass GAboutLine5 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass GAboutLine6 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
 @object GenTriggerClass GAboutOK = {
     GI_visMoniker = "OK";
@@ -1017,7 +1030,7 @@ LcdTitle(const char *title)
         buf[0] = 0;
         if (sMod2nd) sappend(buf, "2ND ", 24);
         if (sModAlpha || sAlphaLock) sappend(buf, "ALPHA ", 24);
-        sappend(buf, tiDeg ? "DEG 1.8" : "RAD 1.8", 24);
+        sappend(buf, tiDeg ? "DEG 1.9" : "RAD 1.9", 24);
         DrawStrR(lcdR - 4, lcdT + 1, buf);
     }
 }
@@ -1071,7 +1084,7 @@ PaintHome(void)
     if (sHistN == 0) {
         FontLbl(lcdFont, FALSE);
         GText(CL_LCDINK);
-        DrawStr(lcdL + 4, lcdT + 4, "Ti84 1.8");
+        DrawStr(lcdL + 4, lcdT + 4, "Ti84 1.9");
         FontText(lcdFont, FALSE);
         DrawStr(lcdL + 4, lcdT + 4 + lcdLineH, "Ausdruck eingeben,");
         DrawStr(lcdL + 4, lcdT + 4 + 2 * lcdLineH, "ENTER rechnet.");
@@ -1085,7 +1098,7 @@ PaintHome(void)
         buf2[0] = 0;
         if (sMod2nd) sappend(buf2, "2ND ", 24);
         if (sModAlpha || sAlphaLock) sappend(buf2, "ALPHA ", 24);
-        sappend(buf2, tiDeg ? "DEG 1.8" : "RAD 1.8", 24);
+        sappend(buf2, tiDeg ? "DEG 1.9" : "RAD 1.9", 24);
         DrawStrR(lcdR - 4, lcdT + 2, buf2);
     }
 }
@@ -3829,7 +3842,7 @@ DoAction(int act)
         TiHexDouble(ansVal, hex); sappend(l5, hex, 48);
         sappend(l5, " F=", 48); appendLong(l5, tiFix, 48);
         sappend(l5, " S=", 48); appendLong(l5, tiSci, 48);
-        ShowInfo5("Ti84 1.8", l1, l2, l3, l4, l5);
+        ShowInfo5("Ti84 1.9", l1, l2, l3, l4, l5);
         return;
     }
     case ACT_MEM_CHECK:

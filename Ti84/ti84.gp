@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Ti84 1.8 fuer FreeGEOS
+#  PROJEKT:   Ti84 1.9 fuer FreeGEOS
 #  DATEI:     ti84.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 #  Programmname "Ti84", Dateiname ti84.geo bzw. ti84ec.geo
