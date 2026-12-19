@@ -1,0 +1,5077 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Ti84 1.8 fuer FreeGEOS
+ *
+ *  Neu in 1.8 (Johannes' Rueckmeldung zu 1.7,
+ *  19.12.2026): Rechnung bestaetigt (1+1 = 2, 1690,
+ *  maximiert), aber beim Umschalten auf Vollbild ca.
+ *  3 Sekunden schwarzer Bildschirm. Ursache: Beim
+ *  Groessenwechsel loescht das System die neue Flaeche
+ *  schwarz, und erst danach baute PaintBuffered die
+ *  neue Szene im Puffer auf und blitterte sie - die
+ *  ganze Aufbauzeit (50 Tasten, Schriften, 24-Bit-
+ *  Puffer) blieb der Bildschirm schwarz. Fix: Die
+ *  alte Szene wird beim Wechsel sofort als Uebergangs-
+ *  bild mittig auf den Hintergrund geblittert, waehrend
+ *  die neue Szene im Puffer entsteht, und dann am
+ *  Stueck ersetzt. Dazu Schrift-/Farbwechsel nur noch
+ *  bei echter Aenderung (weniger Treiber-Aufrufe beim
+ *  Aufbau). Version "RAD 1.8" im LCD.
+ *
+ *  Neu in 1.7 (Johannes' Diagnose, 19.12.2026): 1.6 lief
+ *  nachweislich bei ihm, About zeigte "FP-Test: 1+1=2
+ *  1234+456=1690 OK", aber Home gab 1+1 = 0. Ursache
+ *  gefunden: In tsoft.asm fehlte bei allen eigenen
+ *  double-Stubs die public-Deklaration; der Glue-Linker
+ *  band die Referenzen still an die watcomc-Library
+ *  (Auto-Link), die eigenen Stubs waren toter Code und
+ *  1.6 rechnete weiter ueber den alten Weg. Der FP-Test
+ *  mit Konstanten ging dort zufaellig, das Einlesen der
+ *  Ziffer "1" (int->double) nicht. 1.7 deklariert die
+ *  Stubs public, prueft die Importtabelle der fertigen
+ *  .geo (kein watcomc), liest Zahlen ganzzahlig ein,
+ *  formatiert Ganzzahlen ganzzahlig aus dem Bitmuester,
+ *  zeigt "1.7" im LCD-Status und im About zusaetzlich
+ *  Parser-/Home-Test, FmtNum(2) und Hex-Rohwerte.
+ *
+ *  Neu in 1.6 (Johannes' Klarstellung, 19.12.2026): Er hat
+ *  die 2 noch nie gesehen, auch nicht in 1.3 - der obere
+ *  Bogen im 1.3-Screenshot war die abgeschnittene 0. Ti84
+ *  hat auf seinem System also noch nie richtig gerechnet
+ *  (1.2 immer ERR:OVERFLOW, 1.3-1.5 immer 1+1 = 0), waehrend
+ *  Basebox immer korrekt rechnet. Ursache ist der Rechen-
+ *  weg: Watcom-double-Operatoren rufen Stubs der watcomc-
+ *  Library, die auf dem Float-Stapel der Math-Library und
+ *  damit am Coprozessor-Pfad des Systems haengen. 1.6
+ *  bringt die Stubs selbst mit (tsoft.asm) und rechnet
+ *  double rein ganzzahlig in eigener Software (tsoft.goh,
+ *  IEEE 754, auf dem Host bitgenau gegen native Arithmetik
+ *  geprueft). Kein Coprozessor, keine Math-/watcomc-Library
+ *  mehr im Rechenweg. Die vollstaendigen Ziffern aus 1.5
+ *  (Zeilenhoehe als Integer-Obergrenze) bleiben.
+ *
+ *  Neu in 1.5 (Johannes' Test von 1.4, 19.12.2026): Die
+ *  Ergebnisziffern waren jetzt vollstaendig sichtbar, aber
+ *  1+1 ergab zweimal 0 statt 2 - 1.4 hatte die Rechnung
+ *  auf seinem System kaputt gemacht, in Basebox stimmte
+ *  sie. Einzige neue API in 1.4 war GrFontMetrics: Beim
+ *  Zeichnen wurden viele Schriftgroessen/-stile vermessen,
+ *  die sonst nie gezeichnet werden; das laesst den Font-
+ *  Treiber Schriften erzeugen und kann auf seinem
+ *  Coprozessor-/Math-Library-Pfad den FP-Zustand stoeren
+ *  (dieselbe Klasse wie das manuelle FloatInit bis 1.2).
+ *  In der Kernel-Quelle liest GrFontMetrics selbst nur
+ *  Felder der gelockten Schrift, aber das Locken erzeugt
+ *  die Schrift ueber den Treiber. Deshalb misst 1.5 gar
+ *  nichts mehr: Die Zeilenhoehe ist eine reine Integer-
+ *  Obergrenze aus der Nenngroesse (TiFontBoxBound im
+ *  Kern, anderthalb mal Nenngroesse plus Reserve), gross
+ *  genug fuer Bison fett auf seinem System, und der
+ *  Zeichenweg benutzt wieder nur die Schriften/Groessen
+ *  wie in 1.3, wo 1+1 noch 2 ergab.
+ *
+ *  Neu in 1.4 (Johannes' Test von 1.3, 19.12.2026): 1+1
+ *  rechnete wieder, aber vom Ergebnis 2 war nur der obere
+ *  Bogen sichtbar, weil die Zeilenhoehe aus der Berkeley-
+ *  Nenngroesse kam, Bison fett auf seinem System aber weit
+ *  hoeher ist. Die groessere Zeilenhoehe bleibt in 1.5,
+ *  nur ohne GrFontMetrics (siehe oben).
+ *
+ *  Neu in 1.3 (Johannes' Test von 1.2): 1234+456 gab auf
+ *  seinem System ERR:OVERFLOW statt 1690. Die Overflow-
+ *  Pruefung im Kern kommt jetzt ohne grosse Konstante aus
+ *  (siehe tlogic.goh), der Fehlercode wird als Schnappschuss
+ *  gespeichert statt beim Zeichnen aus dem globalen
+ *  calcErr gelesen, und vergifteter Zustand aus Vorversionen
+ *  (Modus, Ans, Variablen, Fenster) wird vor jeder Home-
+ *  Auswertung in sichere Grenzen gezwungen.
+ *
+ *  Neu in 1.2 (Johannes' Test von 1.1): (1) Absturz KR-07
+ *  im Y=-Editor mit sin(2/cos(8 - unvollstaendige Funktionen
+ *  melden jetzt ERR:SYNTAX mit Ruecksprung in den Editor,
+ *  Selbstbezuege/tiefe Schachtelung/A-LOCK+Graph-Reihe
+ *  rekursieren nicht mehr in den Stapel. (2) ENTER ohne
+ *  Wirkung auf dem Home-Screen - das Startfenster war mit
+ *  560 Punkten hoeher als der sichtbare Bereich eines
+ *  600er Schirms, die untersten Tasten (ENTER, +, 1, 0)
+ *  wurden gemalt, bekamen aber keine Maus-Klicks; dazu
+ *  schluckten ALPHA/A-LOCK und ein haengender 2nd-Schalter
+ *  das ENTER still. Beides ist behoben, ENTER wertet immer
+ *  aus oder zeigt einen Fehler. Der Schwarz-Fix aus 1.1
+ *  (nur geaenderte Ausschnitte) bleibt unveraendert.
+ *  DATEI:     ti84.goc - Oberflaeche des Grafikrechners
+ *
+ *  Ein Grafikrechner im moeglichst originalen TI-84-Layout:
+ *  dunkles Gehaeuse, helles Display oben, darunter die komplette
+ *  Tastatur in Original-Anordnung mit blauer 2nd- und gruener
+ *  ALPHA-Beschriftung ueber jeder Taste. Das Gehaeuse behaelt
+ *  seine Proportionen und waechst proportional mit dem Fenster
+ *  bis maximiert/Vollbild; bei breitem Fenster zeigen Seiten-
+ *  tafeln Verlauf und Hilfe (Idee von Calculate84 fuer iPhone).
+ *
+ *  Alle Texte stehen in den PC/GEOS-Systemschriften, damit sie
+ *  gut lesbar sind (Johannes' Wunsch): Berkeley fuer Display
+ *  und Tasten-Hauptbeschriftung, Bison fuer Zahlen/Ergebnisse,
+ *  Esquire fuer 2nd-/ALPHA-Beschriftung und Menues, University
+ *  fuer den Gehaeuse-Schriftzug. Eingefaerbt wird wie im
+ *  Original (blau/gruen), Schriftart und Farbe sind getrennt.
+ *  Nur Symbole, die es in den Systemschriften nicht gibt
+ *  (Pfeile des Pfeilkreuzes), werden gezeichnet; Theta, Wurzel
+ *  und Pi stehen als th, sqrt und pi in Systemschrift.
+ *
+ *  Der Rechenkern (Parser, Statistik, Matrizen, Verteilungen,
+ *  Graphen-CALC, TVM, TI-Basic-Teilmenge) steht in tlogic.goh
+ *  und wird vom Pruefstand in test/ mit gcc geprueft.
+ *
+ *  Nicht mit Texas Instruments verbunden; Layout und Tasten-
+ *  beschriftung sind dem TI-84 nachempfunden.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+@include <Objects/clipbrd.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+/* Kein math.h (1.7): Die eigene Mathematik steht in
+ * tlogic.goh, die double-Stubs in tsoft.asm. Ein libm-
+ * Aufruf wuerde per Auto-Link still die watcomc-Library
+ * importieren - genau der 1.6-Fehler. */
+
+#define HELP_FILE   "Ti84 Hilfe"
+#define INI_CAT     "Ti84"
+#define COL_16      0
+#define COL_RGB     1
+
+/* Logische Farben, Reihenfolge wie colTab weiter unten. */
+#define CL_BACK     0   /* Fenster-Hintergrund */
+#define CL_BODY     1   /* Gehaeuse dunkel */
+#define CL_BODYHI   2   /* Gehaeuse Lichtkante */
+#define CL_LCD      3   /* Display hell */
+#define CL_LCDINK   4   /* Display-Schrift */
+#define CL_LCDBEZ   5   /* Display-Rahmen */
+#define CL_KEYFUN   6   /* Funktionstaste dunkel */
+#define CL_KEYNUM   7   /* Zahlentaste hell */
+#define CL_KEYGRF   8   /* Graph-Taste hellgrau */
+#define CL_KEY2ND   9   /* 2nd-Taste blau */
+#define CL_KEYALP   10  /* ALPHA-Taste gruen */
+#define CL_KEYENT   11  /* ENTER-Taste */
+#define CL_TXTW     12  /* Schrift weiss */
+#define CL_TXTD     13  /* Schrift dunkel */
+#define CL_SECOND   14  /* 2nd-Beschriftung blau */
+#define CL_ALPHA    15  /* ALPHA-Beschriftung gruen */
+#define CL_PRESS    16  /* gedrueckte Taste */
+#define CL_SEL      17  /* Auswahl im Display */
+#define CL_GRID     18  /* Gitterlinien */
+#define CL_AXIS     19  /* Achsen */
+#define CL_PANEL    20  /* Seitentafel */
+#define CL_PANELTX  21
+#define CL_CURVE0   22  /* Kurvenfarben Y1..Y0 (10) */
+#define NCOLORS     32
+
+/* Eigene Soft-Float-Arithmetik (1.6, siehe tsoft.goh):
+ * Die double-Operatoren des Rechenkerns landen ueber die
+ * Stubs in tsoft.asm hier, nicht mehr in der watcomc-/
+ * Math-Library des Zielsystems. Die Helfer stehen in
+ * einem eigenen Code-Segment (SoftCode, in der .gp als
+ * Ressource deklariert) und sind _far _pascal _export,
+ * damit der Assembler sie far aufrufen kann und DS dabei
+ * auf DGROUP gesetzt wird. Zeiger-Ausgabe statt Struct-
+ * Rueckgabe, weil der Assembler so nur Pufferadressen
+ * uebergibt. */
+#pragma code_seg("SoftCode")
+@include "tsoft.goh"
+
+void _far _pascal _export
+TiSoftBinOp(TiDbl _far *res, TiDbl _far *a, TiDbl _far *b, word op)
+{
+    TiDbl x = *a, y = *b;
+    if      (op == 0) *res = TiSoftAddSub(x, y, 0);
+    else if (op == 1) *res = TiSoftAddSub(x, y, 1);
+    else if (op == 2) *res = TiSoftMul(x, y);
+    else              *res = TiSoftDiv(x, y);
+}
+int _far _pascal _export
+TiSoftCmpOp(TiDbl _far *a, TiDbl _far *b)
+{
+    return TiSoftCmp(*a, *b);
+}
+long _far _pascal _export
+TiSoftToI32Op(TiDbl _far *a)
+{
+    return TiSoftToI32(*a);
+}
+dword _far _pascal _export
+TiSoftToU32Op(TiDbl _far *a)
+{
+    return TiSoftToU32(*a);
+}
+/* lo/hi als getrennte Worte, damit die Push-Reihenfolge
+ * eines long-Arguments in Pascal-Konvention egal ist. */
+void _far _pascal _export
+TiSoftFromI32Op(TiDbl _far *res, word lo, word hi, word unsig)
+{
+    dword v = (((dword) hi) << 16) | lo;
+    *res = unsig ? TiSoftFromU32(v) : TiSoftFromI32((long) v);
+}
+#pragma code_seg()
+
+/* Rechenkern: Parser, Mathematik, Statistik, Layout-Geometrie. */
+@include "tlogic.goh"
+
+/* Bildschirme im Display. */
+enum {
+    SCR_HOME, SCR_YEDIT, SCR_WINDOW, SCR_GRAPH, SCR_TABLE,
+    SCR_TBLSET, SCR_MODE, SCR_MENU, SCR_LISTEDIT, SCR_MATEDIT,
+    SCR_CATALOG, SCR_FORMAT, SCR_FINANCE, SCR_UNIT, SCR_ELEM,
+    SCR_PRGM, SCR_PRGMEDIT, SCR_PRGMOUT, SCR_PLOTSET, SCR_INFO
+};
+
+/* Menues im Display (2nd-/Funktionstasten). */
+enum {
+    MENU_MATH, MENU_MATH_NUM, MENU_MATH_CPX, MENU_MATH_PRB,
+    MENU_MATH_FRAC, MENU_TEST, MENU_ANGLE, MENU_DRAW,
+    MENU_DISTR, MENU_LIST, MENU_MATRIX, MENU_VARS, MENU_STAT,
+    MENU_STAT_CALC, MENU_APPS, MENU_PRGM, MENU_MEM, MENU_ZOOM,
+    MENU_CALC, MENU_LINK, MENU_RCL, MENU_PLOT, MENU_FIN,
+    MENU_UNITGRP, MENU_SORT
+};
+
+/* Was ein Menuepunkt tut. */
+enum {
+    MI_INSERT,      /* Text in die Eingabe einfuegen */
+    MI_EVAL,        /* Text auf Home auswerten */
+    MI_MENU,        /* Untermenue oeffnen (param = MENU_...) */
+    MI_SCREEN,      /* Bildschirm wechseln (param = SCR_...) */
+    MI_ACTION       /* Sonderaktion (param = ACT_...) */
+};
+
+/* Sonderaktionen aus Menues. */
+enum {
+    ACT_NONE, ACT_ZOOM_STD, ACT_ZOOM_DEC, ACT_ZOOM_SQR,
+    ACT_ZOOM_TRIG, ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_BOX,
+    ACT_ZOOM_STAT, ACT_ZOOM_FRAC, ACT_ZOOM_INT,
+    ACT_CALC_VALUE, ACT_CALC_ZERO, ACT_CALC_MIN, ACT_CALC_MAX,
+    ACT_CALC_ISECT, ACT_CALC_DERIV, ACT_CALC_INTEG,
+    ACT_STAT_1VAR, ACT_STAT_2VAR, ACT_STAT_LINREG,
+    ACT_STAT_QUADREG, ACT_STAT_EXPREG, ACT_STAT_PWRREG,
+    ACT_STAT_LNREG, ACT_STAT_SORTA, ACT_STAT_SORTD,
+    ACT_STAT_CLRLIST, ACT_MEM_ABOUT, ACT_MEM_CLEAR,
+    ACT_MEM_RESET, ACT_MEM_CHECK, ACT_PLOT_DRAW,
+    ACT_DRAW_CLEAR, ACT_DRAW_LINE, ACT_DRAW_HORZ,
+    ACT_DRAW_VERT, ACT_DRAW_TANGENT, ACT_DRAW_CIRCLE,
+    ACT_DRAW_SHADE, ACT_DRAW_TEXT, ACT_FIN_TVM,
+    ACT_UNIT, ACT_ELEM, ACT_PRGM_RUN, ACT_PRGM_EDIT,
+    ACT_LIST_EDIT, ACT_MAT_EDIT, ACT_FORMAT_GRID,
+    ACT_FORMAT_AXES, ACT_FORMAT_LABEL, ACT_FORMAT_COORD,
+    ACT_TABLE_ASK
+};
+
+@class GProcessClass, GenProcessClass;
+    @message void MSG_GP_NOTHING();
+@endc;
+
+@class GContentClass, VisContentClass;
+    @message void MSG_TI_REDRAW();
+@endc;
+
+@class GTiClass, VisClass;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_TI_SET_COLORS;
+    @message void MSG_TI_FULLSCREEN();
+    @message void MSG_TI_KEY(word character, word flags, word state);
+@endc;
+
+@classdecl GProcessClass, neverSaved;
+@classdecl GContentClass;
+@classdecl GTiClass;
+
+/* ---------- Programmressource und Symbole ---------- */
+
+@start AppResource;
+
+@object GenApplicationClass GApp = {
+    GI_visMoniker = list { @GTextMoniker, @GLargeIconMoniker,
+                           @GSmallIconMoniker, @GTinyIconMoniker,
+                           @GMiniIconMoniker };
+    GI_comp = @GPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @GPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker GTextMoniker = "Ti84";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+@include "ticon.goh"
+@include "tlogo.goh"
+@end ICONRESOURCE;
+
+/* Sichtbare Texte der Oberflaeche (Menues des Fensters).
+ * GEOS-Zeichensatz: \212 = ae, \232 = oe, \237 = ue, \251 = (c). */
+@start StringsUI, data;
+@chunk char StrHint[] = "Tasten anklicken oder Tastatur benutzen";
+@end StringsUI;
+
+/* ---------- Oberflaeche ---------- */
+
+@start Interface;
+
+@object GenPrimaryClass GPrimary = {
+    GI_comp = @GFileMenu, @GViewMenu, @GView, @GAboutDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+@object GenInteractionClass GFileMenu = {
+    GI_comp = @GInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+@object GenTriggerClass GInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber Ti84";
+    GTI_destination = @GAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Dialog: modal, ESC schliesst (OK mit IC_OK und
+ * ESC-Kuerzel, wie bei GTSFree 1.3 gelernt). */
+@object GenInteractionClass GAboutDialog = {
+    GI_visMoniker = "Info \237ber Ti84";
+    GI_comp = @GAboutLine1, @GAboutLine2, @GAboutLogoGlyph,
+              @GAboutLine4, @GAboutLine5, @GAboutLine6, @GAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenGlyphClass GAboutLine1 = { GI_visMoniker = "Ti84"; }
+@object GenGlyphClass GAboutLine2 = { GI_visMoniker = "Version 1.8"; }
+@object GenGlyphClass GAboutLogoGlyph = { GI_visMoniker = list { @GAboutLogo }; }
+@object GenGlyphClass GAboutLine4 = { GI_visMoniker = "Grafikrechner f\237r FreeGEOS"; }
+@object GenGlyphClass GAboutLine5 = { GI_visMoniker = "2026 \251 Johannes M\232ller"; }
+@object GenGlyphClass GAboutLine6 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
+@object GenTriggerClass GAboutOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE
+                        | GA_KBD_SEARCH_PATH;
+    GI_kbdAccelerator = @specificUI ESCAPE;
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = { IC_OK };
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+@object GenInteractionClass GViewMenu = {
+    GI_visMoniker = 'A', "Ansicht";
+    GI_comp = @GFullTrigger, @GColorGroup;
+    GII_visibility = GIV_POPUP;
+}
+
+@object GenTriggerClass GFullTrigger = {
+    GI_visMoniker = 'V', "Vollbild ein/aus (F11)";
+    GTI_destination = @GTi;
+    GTI_actionMsg = MSG_TI_FULLSCREEN;
+}
+
+@object GenInteractionClass GColorGroup = {
+    GI_comp = @GColorList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass GColorList = {
+    GI_comp = @GCol16, @GColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @GTi;
+    GIGI_applyMsg = MSG_TI_SET_COLORS;
+}
+@object GenItemClass GCol16 = {
+    GI_visMoniker = 'F', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass GColRGB = {
+    GI_visMoniker = 'E', "Echtfarben (RGB)";
+    GII_identifier = COL_RGB;
+}
+
+/* Zeichenflaeche: waechst mit dem Fenster bis Vollbild.
+ * Start 350x510 (hochkant wie der Rechner), Mindestgroesse
+ * 280x420, damit alle Tasten lesbar bleiben. 1.1 startete
+ * mit 380x560 - auf einem 600 Punkte hohen Schirm blieben
+ * nach Titel, Menue und Taskleiste nur etwa 490 Punkte
+ * sichtbare Ansicht uebrig, der Inhalt war aber 560 hoch:
+ * Die untersten Tastenreihen (STO>/1/2/3/+ und ON/0/./(-)/
+ * ENTER) wurden ueber den Fensterrand gemalt, bekamen aber
+ * keine Maus-Klicks mehr - ENTER per Maus tat nichts
+ * (Johannes' Fehler 2). 510 Punkte passen mit allem. */
+@object GenViewClass GView = {
+    GVI_content = @GContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_color = { C_BLACK, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PIXELS | 350, SST_PIXELS | 510, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 280, SST_PIXELS | 420, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+@end Interface;
+
+@start Content;
+
+@object GContentClass GContent = {
+    VCI_comp = @GTi;
+    VCNI_view = GView;
+    VCNI_attrs = @default | VCNA_SAME_WIDTH_AS_VIEW | VCNA_SAME_HEIGHT_AS_VIEW;
+}
+
+@object GTiClass GTi = {
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Zustand der Oberflaeche
+ ***********************************************************************/
+
+static byte sRgb = 1;
+static sword W = 350, H = 510;
+static sword orgX, orgY;
+static GStateHandle curGs;
+
+/* Bild-Cache (HugeBitmap, Rainers Metronom-Muster, ab 1.1
+ * wie GeoDrum 1.1): Die ruhende Szene - Hintergrund,
+ * Verlauf-/Hilfetafel, Gehaeuse, alle 50 Tasten mit 2nd-/
+ * ALPHA-Beschriftung - steht einmal im Puffer und bleibt
+ * dort stehen. Eine Eingabe malt nur den geaenderten
+ * Ausschnitt in den Cache und blittert nur diesen
+ * Ausschnitt auf den Bildschirm (Eingabezeile, Statuszeile,
+ * eine Taste, Display, Verlaufstafel; Entscheidung in
+ * TiDirtyFlags, tlogic.goh). In 1.0 verwarf jede Eingabe
+ * den Cache, malte alles neu und blitterte das volle
+ * Fenster - auf Johannes' Hardware wurde erst alles
+ * schwarz und baute sich dann langsam wieder auf. Voll
+ * neu gemalt wird jetzt nur bei Start, Groessenaenderung
+ * und Farbwechsel. */
+static VMBlockHandle sBufBlock;
+static GStateHandle  sBufGs;
+static sword         sBufW, sBufH;
+static byte          sBufRgb;
+static Boolean       sBufValid;
+/* Enthaelt der Puffer eine fertige Szene (auch wenn sie
+ * fuer die neue Groesse ungueltig ist)? Dann dient sie
+ * beim Groessenwechsel als Uebergangsbild (1.8), statt
+ * dass der Bildschirm schwarz bleibt, bis die neue
+ * Szene aufgebaut ist. */
+static Boolean       sBufHasScene;
+/* Welcher Zustand im Cache sichtbar ist (fuer TiDirtyFlags),
+ * welche Taste dort gedrueckt und ob 2nd/ALPHA dort den
+ * Ring haben. Nur gueltig, wenn sCacheStateValid. */
+static TiCacheState  sCacheState;
+static int           sCacheStateValid;
+static int           sCachePressed = -1;
+static int           sCacheModRing;
+/* Graph im Cache ohne Fadenkreuz/Fusszeile und noch aktuell?
+ * Dann ist TRACE nur eine Ueberlagerung auf dem Bildschirm,
+ * alte Position wird aus dem Cache wiederhergestellt. */
+static int           sGraphClean;
+static int           sOvShown;      /* Ueberlagerung sichtbar */
+static TiRect        sOvCross;      /* ihr Fadenkreuz-Ausschnitt */
+static TiRect        sOvFooter;     /* ihr Fusszeilen-Ausschnitt */
+
+/* KEIN FloatInit/FloatExit und keine Math-Library mehr
+ * im Rechenweg (1.6): Die eigene Soft-Float-Arithmetik
+ * (tsoft.goh/tsoft.asm) braucht keinen FP-Stapel.
+ * Frueher (1.3) galt: Die
+ * Math-Bibliothek legt den FP-Stapel automatisch fuer
+ * jeden Thread einer Client-App an (library math in der
+ * .gp), inklusive Hardware-Init, wenn das System einen
+ * Coprozessor erkennt oder [math] coprocessor= in der
+ * GEOS.INI steht. Bis 1.2 legte EnsureFloat hier einen
+ * zweiten, eigenen Stapel ueber den automatischen und
+ * nahm ihn in MSG_VIS_CLOSE wieder weg - ohne dass die
+ * Hardware-Buchfuehrung der Math-Bibliothek (FPU-Zustand
+ * und Stapel-Tiefe pro Thread) davon erfuhr. Auf einem
+ * System mit Coprozessor-Pfad kann das den FP-Stapel
+ * verschieben: Die Addition laeuft, aber der folgende
+ * Vergleich sieht einen falschen Operanden - genau
+ * Johannes' ERR:OVERFLOW bei 1234+456, waehrend Basebox
+ * (reine Emulation) 1690 lieferte. Die Watcom-Float-Test-
+ * App und FP2Asc rechnen mit double ganz ohne manuelles
+ * FloatInit; so macht es Ti84 jetzt auch. EnsureFloat
+ * bleibt als leerer Haken stehen, damit alle Aufrufstellen
+ * (Zeichnen, Taste, Maus, ENTER) unveraendert bleiben. */
+static void
+EnsureFloat(void)
+{
+}
+
+static int  sScreen = SCR_HOME;
+static int  sPrevScreen = SCR_HOME;
+static int  sMod2nd, sModAlpha, sAlphaLock, sOff, sInsMode;
+static int  sPressed = -1;          /* gerade gedrueckte Taste */
+static int  sErrShow;               /* Fehleranzeige im Display */
+static int  sErrCode;               /* Fehlercode als Schnappschuss (1.3) */
+static char sErrExpr[EXPRMAX];      /* Ausdruck fuer "Goto" */
+static int  sErrSel;
+
+/* Home: Eingabezeile mit Cursor und Verlauf. */
+static char sEdit[EXPRMAX];
+static int  sEditCur;
+static char sHistExpr[12][EXPRMAX];
+static char sHistRes[12][80];
+static int  sHistN;
+static char sLastExpr[EXPRMAX];
+/* Undo/Redo fuer die Eingabe (wie Calculate84). */
+static char sUndo[8][EXPRMAX];
+static int  sUndoN, sRedoN;
+static char sRedo[8][EXPRMAX];
+
+/* Feld-Editoren (Y=, WINDOW, TABLE-Set, Finanzen ...):
+ * Beschriftung + Text je Feld, Auswahl und Cursor darin. */
+#define MAXFIELDS 24
+static char sFieldLbl[MAXFIELDS][24];
+static char sFieldBuf[MAXFIELDS][EXPRMAX];
+static int  sFieldN, sFieldSel, sFieldCur;
+
+/* Menue im Display. */
+#define MAXMENU 40
+static char sMenuTitle[32];
+static char sMenuLbl[MAXMENU][36];
+static char sMenuTxt[MAXMENU][36];
+static byte sMenuKind[MAXMENU];
+static word sMenuParam[MAXMENU];
+static int  sMenuN, sMenuSel, sMenuScroll, sMenuId;
+static int  sMenuReturn = SCR_HOME;
+
+/* Graph: TRACE, Zoom-Box, CALC-Abfrage, Zeichen-Objekte. */
+static int    sTrace, sTraceFunc;
+static double sTraceX;
+static double sCursorY;
+static int    sZoomBox;             /* 0 aus, 1 Ecke 1, 2 Ecke 2 */
+static double sZoomX1, sZoomY1;
+static int    sCalcPrompt;          /* ACT_CALC_... oder 0 */
+static int    sCalcStep;
+static double sCalcX1;
+static char   sGraphMsg[64];        /* Fusszeile im Graphen */
+static int    sGridOn, sAxesOn = 1, sLabelOn = 1, sPolarCoord;
+static int    sSplit;               /* 0 Full, 1 Horiz, 2 G-T */
+static int    sSimul;               /* 0 Sequential, 1 Simul */
+/* DRAW-Objekte: Art, vier Zahlen, Text */
+#define NDRAW 12
+static byte   sDrawKind[NDRAW];     /* 1 Linie 2 Horiz 3 Vert
+                                       4 Tangente 5 Kreis
+                                       6 Shade 7 Text */
+static double sDrawP[NDRAW][4];
+static char   sDrawTxt[NDRAW][32];
+static int    sDrawN;
+
+/* Tabelle, Listen, Matrizen, Katalog, Programme. */
+static int    sTblScroll;
+static int    sListCol, sListRow;   /* Listen-Editor */
+static char   sCellBuf[32];
+static int    sCellCur;
+static int    sMatSel, sMatRow, sMatCol;
+static int    sCatSel, sCatScroll;
+static char   sCatFilter[16];
+static int    sProgSel;
+static int    sModeRow;
+static int    sPlotType;            /* 0 Scatter 1 XYLine
+                                       2 Histogram 3 Boxplot */
+static int    sPlotOn, sPlotLX, sPlotLY;
+static int    sUnitGroup, sUnitFrom, sUnitTo, sUnitRow;
+static char   sInfoLines[10][64];
+static int    sInfoN;
+
+static void InvalidateCache(void)
+{
+    sBufValid = FALSE;
+    sCacheStateValid = 0;
+    sGraphClean = 0;
+    sOvShown = 0;
+}
+static void RedrawChange(void);
+static void RedrawScene(void);
+static void PressKey(int key);
+static void GoScreen(int scr);
+static void OpenMenu(int menuId);
+static void ShowInfo(const char *title, const char *l1,
+                     const char *l2, const char *l3, const char *l4);
+static void EvalHome(void);
+static void ClampState(void);
+static void InsertText(const char *txt);
+
+/* Einstellungen aus der GEOS.INI lesen/schreiben: Farben,
+ * Winkelmodus und Fenster des Graphen bleiben erhalten. */
+static void
+ReadSettings(void)
+{
+    word w;
+    char buf[EXPRMAX];
+    word size;
+    int i;
+    static const char *ykeys[3] = { "Y1", "Y2", "Y3" };
+    if (!InitFileReadInteger(INI_CAT, "Winkel", &w)) tiDeg = w != 0;
+    if (!InitFileReadInteger(INI_CAT, "Fix", &w) && w <= 10)
+        tiFix = (int) w - 1;
+    for (i = 0; i < 3; i++) {
+        int j, ok = 1;
+        size = sizeof(buf);
+        /* Puffer-Groesse mitgeben: Mit 0 las 1.1 die Y-Werte
+         * nie aus der INI zurueck (1.2-Fix). */
+        if (InitFileReadStringBuffer(INI_CAT, ykeys[i], buf,
+                                     sizeof(buf), &size)
+            || !buf[0] || (buf[0] == '-' && !buf[1]))
+            continue;
+        /* Nur druckbares ASCII uebernehmen; das Dach wird in
+         * der INI als Tilde abgelegt (Sonderzeichen-Schutz). */
+        for (j = 0; buf[j]; j++) {
+            if (buf[j] < 32 || buf[j] > 126) { ok = 0; break; }
+            if (buf[j] == '~') buf[j] = '^';
+        }
+        if (ok) scopy(tiY[i], buf, EXPRMAX);
+    }
+    /* Werte aus einer Vorversion in Grenzen zwingen (1.2).
+     * Eine ungueltige Y-Funktion aus der INI bleibt stehen,
+     * damit sie im Editor korrigierbar ist; GRAPH meldet
+     * sie dann mit ERR:SYNTAX statt abzustuerzen. */
+    if (tiDeg != 0 && tiDeg != 1) tiDeg = 1;
+    if (tiFix < -1 || tiFix > 9) tiFix = -1;
+    if (tiSci < 0 || tiSci > 2) tiSci = 0;
+}
+
+static void
+WriteSettings(void)
+{
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileWriteInteger(INI_CAT, "Winkel", (word) tiDeg);
+    InitFileWriteInteger(INI_CAT, "Fix", (word) (tiFix + 1));
+    {
+        int i, j;
+        static const char *ykeys[3] = { "Y1", "Y2", "Y3" };
+        static char enc[EXPRMAX];
+        for (i = 0; i < 3; i++) {
+            if (!tiY[i][0]) {
+                InitFileWriteString(INI_CAT, ykeys[i], "-");
+                continue;
+            }
+            scopy(enc, tiY[i], EXPRMAX);
+            for (j = 0; enc[j]; j++)
+                if (enc[j] == '^') enc[j] = '~';
+            InitFileWriteString(INI_CAT, ykeys[i], enc);
+        }
+    }
+    InitFileCommit();
+}
+
+/* Programmstart: Rechenkern zuruecksetzen, ein Beispiel in
+ * Y1 legen (damit GRAPH sofort etwas zeigt), Einstellungen
+ * lesen, Oberflaeche aufbauen, Farbtiefe erkennen. */
+/* Der Parser arbeitet rekursiv mit Wert-Strukturen auf dem
+ * Stapel; die Vorgabe des UI-Threads (2000 Byte) reicht dafuer
+ * nicht (KR-06/KR-07 bei 7+3). Darum groesser anfordern.
+ * 1.2: +16000 statt +8000, zusammen mit der Rekursions-
+ * grenze im Kern (TI_MAX_DEPTH/TI_MAX_EVAL in tlogic.goh),
+ * damit auch GRAPH mit verschachtelten Y-Funktionen und
+ * Zeichen-/Video-Treiber auf demselben Stapel Platz haben. */
+@method GProcessClass, MSG_PROCESS_CREATE_UI_THREAD
+{
+    stackSize = INTERFACE_THREAD_DEF_STACK_SIZE + 16000;
+    return @callsuper();
+}
+
+@method GProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    byte dc;
+    word w;
+    Boolean colKnown;
+
+    CalcReset();
+    scopy(tiY[0], "X^2-4", EXPRMAX);
+    tiListLen[0] = 5;
+    tiList[0][0] = 1; tiList[0][1] = 2; tiList[0][2] = 3;
+    tiList[0][3] = 4; tiList[0][4] = 5;
+    tiListLen[1] = 5;
+    tiList[1][0] = 2; tiList[1][1] = 4; tiList[1][2] = 5;
+    tiList[1][3] = 4; tiList[1][4] = 6;
+    tiMat[0][0][0] = 1; tiMat[0][0][1] = 2;
+    tiMat[0][1][0] = 3; tiMat[0][1][1] = 4;
+    /* TVM-Beispiel: 360 Perioden, I% ist Zins je Periode
+     * (0.5 = 6 Prozent im Jahr bei Monatsperioden). */
+    tiTvm[0] = 360; tiTvm[1] = 0.5; tiTvm[2] = 200000;
+    tiTvm[3] = 0; tiTvm[4] = 0;
+    scopy(tiProg[0][0], "Disp \"HALLO\"", 64);
+    scopy(tiProg[0][1], "For(I,1,5)", 64);
+    scopy(tiProg[0][2], "Disp I^2", 64);
+    scopy(tiProg[0][3], "End", 64);
+    tiRandState ^= (unsigned long) TimerGetCount() * 2654435761UL;
+    if (tiRandState == 0) tiRandState = 123456789UL;
+    ReadSettings();
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = (w != 0);
+
+    @callsuper();
+
+    if (!colKnown) {
+        @call GApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+        dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+        if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB)
+            sRgb = 0;
+    }
+    @call GColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                    sRgb ? COL_RGB : COL_16, FALSE);
+    @send GTi::MSG_VIS_REDRAW_ENTIRE_OBJECT();
+}
+
+@method GProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    WriteSettings();
+    return @callsuper();
+}
+
+@method GProcessClass, MSG_GP_NOTHING
+{
+}
+
+/* Tastatur: echte Druecke ohne Alt/Strg an die Zeichenflaeche.
+ * Strg-Kombinationen (Undo/Redo) gehen mit, Menue-Kuerzel mit
+ * Alt bleiben bei der Oberklasse. */
+@method GContentClass, MSG_META_KBD_CHAR
+{
+    if (!(flags & CF_STATE_KEY)
+        && !((flags >> 8) & (SS_LALT | SS_RALT))) {
+        @call GTi::MSG_TI_KEY(character, flags, state);
+        return;
+    }
+    @callsuper();
+}
+
+static void
+NewSize(word w, word h)
+{
+    if (w > 40 && h > 40) {
+        W = (sword) w;
+        H = (sword) h;
+        if (W < 240) W = 240;
+        if (H < 360) H = 360;
+    }
+    InvalidateCache();
+    @call GTi::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_IMAGE_INVALID,
+                                    VUM_DELAYED_VIA_UI_QUEUE);
+}
+
+@method GContentClass, MSG_META_CONTENT_VIEW_WIN_OPENED
+{
+    @callsuper();
+    NewSize(viewWidth, viewHeight);
+}
+
+@method GContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    @callsuper();
+    NewSize(viewWidth, viewHeight);
+    @send self::MSG_TI_REDRAW();
+}
+
+@method GContentClass, MSG_TI_REDRAW
+{
+    GStateHandle gs = @call GTi::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!gs) return;
+    GrInvalRect(gs, 0, 0, W + orgX, H + orgY);
+    GrDestroyState(gs);
+}
+
+/***********************************************************************
+ *              Zeichnen (Systemschriften, HugeBitmap-Cache)
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+/* Farbtabelle: 16-Farben-Index, dann Rot/Gruen/Blau. */
+static const byte colTab[NCOLORS][4] = {
+    { 8, 0x2A, 0x2E, 0x3A },   /* Hintergrund */
+    { 0, 0x1E, 0x1F, 0x24 },   /* Gehaeuse */
+    { 8, 0x4A, 0x4D, 0x57 },   /* Gehaeuse-Kante */
+    { 7, 0xC8, 0xD2, 0xB8 },   /* Display hellgruen */
+    { 0, 0x14, 0x18, 0x14 },   /* Display-Schrift */
+    { 8, 0x3A, 0x3D, 0x45 },   /* Display-Rahmen */
+    { 8, 0x33, 0x36, 0x40 },   /* Funktionstaste */
+    { 7, 0xD8, 0xD8, 0xD2 },   /* Zahlentaste */
+    { 7, 0xB8, 0xBC, 0xC4 },   /* Graph-Taste */
+    { 9, 0x2A, 0x5F, 0xC8 },   /* 2nd blau */
+    { 10, 0x2E, 0xA8, 0x4A },  /* ALPHA gruen */
+    { 8, 0x55, 0x5A, 0x66 },   /* ENTER */
+    { 15, 0xFF, 0xFF, 0xFF },  /* weiss */
+    { 0, 0x10, 0x10, 0x10 },   /* dunkel */
+    { 11, 0x7F, 0xB8, 0xFF },  /* 2nd-Beschriftung hellblau */
+    { 10, 0x6F, 0xE8, 0x8A },  /* ALPHA-Beschriftung hellgruen */
+    { 14, 0xFF, 0xE8, 0x60 },  /* gedrueckt */
+    { 0, 0x20, 0x28, 0x20 },   /* Auswahl */
+    { 7, 0x9A, 0xA8, 0x90 },   /* Gitter */
+    { 0, 0x30, 0x38, 0x30 },   /* Achsen */
+    { 8, 0x22, 0x26, 0x32 },   /* Seitentafel */
+    { 15, 0xE8, 0xEC, 0xE4 },  /* Tafel-Schrift */
+    { 9, 0x20, 0x40, 0xD8 },   /* Y1 blau */
+    { 12, 0xD8, 0x20, 0x20 },  /* Y2 rot */
+    { 10, 0x18, 0xA0, 0x30 },  /* Y3 gruen */
+    { 13, 0xB0, 0x20, 0xB0 },  /* Y4 magenta */
+    { 6, 0xC0, 0x70, 0x10 },   /* Y5 orange */
+    { 11, 0x10, 0xA8, 0xC0 },  /* Y6 cyan */
+    { 4, 0x80, 0x10, 0x10 },   /* Y7 dunkelrot */
+    { 1, 0x10, 0x10, 0x80 },   /* Y8 dunkelblau */
+    { 2, 0x10, 0x60, 0x10 },   /* Y9 dunkelgruen */
+    { 0, 0x10, 0x10, 0x10 }    /* Y0 schwarz */
+};
+
+/* Schrift- und Farbzustand je Zeichenkontext merken
+ * (1.8): PaintAll setzt sonst fuer jede der 50 Tasten
+ * und jede Beschriftung Schrift und Farben neu - viele
+ * Treiber-Aufrufe, die den Vollbild-Aufbau auf langsamer
+ * Hardware verlaengern. Nur bei echter Aenderung wird
+ * der Treiber gerufen. Nach GrRestoreState ist der
+ * gemerkte Zustand hinfaellig (das System stellt den
+ * alten wieder her), darum dort PaintStateReset(). */
+static GStateHandle sPaintGs;
+static int sPaintFontRole = -1;
+static word sPaintFontSize;
+static int sPaintFontBold;
+static int sPaintCol[3] = { -1, -1, -1 };
+
+static void
+PaintStateReset(void)
+{
+    sPaintGs = NullHandle;
+    sPaintFontRole = -1;
+    sPaintCol[0] = sPaintCol[1] = sPaintCol[2] = -1;
+}
+
+static void
+GArea(byte c)
+{
+    if (curGs == sPaintGs && sPaintCol[0] == c) return;
+    if (curGs != sPaintGs) PaintStateReset();
+    sPaintGs = curGs;
+    sPaintCol[0] = c;
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetAreaColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+static void
+GText(byte c)
+{
+    if (curGs == sPaintGs && sPaintCol[1] == c) return;
+    if (curGs != sPaintGs) PaintStateReset();
+    sPaintGs = curGs;
+    sPaintCol[1] = c;
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetTextColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+static void
+GLine(byte c)
+{
+    if (curGs == sPaintGs && sPaintCol[2] == c) return;
+    if (curGs != sPaintGs) PaintStateReset();
+    sPaintGs = curGs;
+    sPaintCol[2] = c;
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetLineColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+
+/* Systemschriften nach Rolle (Johannes' Wunsch, bessere
+ * Lesbarkeit): Berkeley = Display/Tasten, Bison = Zahlen,
+ * Esquire = Zweitbeschriftung/Menues, University = Schriftzug.
+ * Die Groesse wird auf eine vorhandene Bitmap-Groesse gerundet
+ * (SnapFontSize in tlogic.goh), damit sie scharf bleibt. */
+static void
+FontRole(word role, word size, Boolean bold)
+{
+    FontID id = FID_BERKELEY;
+    word snapped = SnapFontSize(role, size);
+    if (role == FONTROLE_LABEL) id = FID_ESQUIRE;
+    else if (role == FONTROLE_NUMBER) id = FID_BISON;
+    else if (role == FONTROLE_TITLE) id = FID_UNIVERSITY;
+    /* Gleiche Schrift im selben Kontext nicht neu setzen
+     * (1.8, siehe PaintStateReset oben). */
+    if (curGs == sPaintGs && sPaintFontRole == (int) role
+        && sPaintFontSize == snapped
+        && sPaintFontBold == (bold ? 1 : 0)) return;
+    if (curGs != sPaintGs) PaintStateReset();
+    sPaintGs = curGs;
+    sPaintFontRole = (int) role;
+    sPaintFontSize = snapped;
+    sPaintFontBold = bold ? 1 : 0;
+    GrSetFont(curGs, id, MakeWWFixed(snapped));
+    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+static void FontText(word s, Boolean b)  { FontRole(FONTROLE_TEXT, s, b); }
+static void FontLbl(word s, Boolean b)   { FontRole(FONTROLE_LABEL, s, b); }
+static void FontNum(word s, Boolean b)   { FontRole(FONTROLE_NUMBER, s, b); }
+static void FontTitle(word s, Boolean b) { FontRole(FONTROLE_TITLE, s, b); }
+
+/* Schriftbox-Hoehe NICHT mehr messen (1.5): Bis 1.4 stand
+ * hier FontBoxHeight mit GrFontMetrics. Das vermass beim
+ * Zeichnen viele Groessen/Stile, die sonst nie gezeichnet
+ * werden, und liess den Font-Treiber dafuer Schriften
+ * erzeugen - auf Johannes' System kam danach 1+1 = 0
+ * heraus (FP-Zustand gestoert, wie frueher FloatInit).
+ * Jetzt gilt ueberall die reine Integer-Obergrenze
+ * TiFontBoxBound aus dem Kern: kein neuer API-Pfad, keine
+ * Schrift-Erzeugung ausserhalb des eigentlichen Zeichnens
+ * und keine Gleitkomma-Beruehrung in der Layoutrechnung. */
+
+static void
+DrawStr(sword x, sword y, const char *s)
+{
+    GrDrawText(curGs, x, y, s, slen(s));
+}
+
+static void
+DrawStrC(sword cx, sword y, const char *s)
+{
+    word w = GrTextWidth(curGs, s, slen(s));
+    GrDrawText(curGs, cx - (sword) (w / 2), y, s, slen(s));
+}
+
+static void
+DrawStrR(sword r, sword y, const char *s)
+{
+    word w = GrTextWidth(curGs, s, slen(s));
+    GrDrawText(curGs, r - (sword) w, y, s, slen(s));
+}
+
+/* Text auf eine Breite kuerzen (mit .. am Ende), in buf. */
+static void
+FitText(const char *s, sword maxW, char *buf, int max)
+{
+    int n = slen(s);
+    scopy(buf, s, max);
+    while (n > 3 && (sword) GrTextWidth(curGs, buf, slen(buf)) > maxW) {
+        n--;
+        buf[n] = 0;
+        if (n >= 2) { buf[n - 1] = '.'; buf[n - 2] = '.'; }
+    }
+}
+
+/* Cursor-Block an einer Textposition zeichnen. */
+static void
+DrawCursor(sword x, sword y, word fontSize)
+{
+    GArea(CL_LCDINK);
+    GrFillRect(curGs, x, y, x + fontSize / 2 + 2, y + fontSize);
+}
+
+/* ---------- Display-Inhalte ---------- */
+
+static sword lcdL, lcdT, lcdR, lcdB;
+static word lcdFont;        /* Berkeley-Groesse im Display */
+static sword lcdLineH;
+
+/* Schriftgroesse und Zeilenhoehe fuer das Display fest-
+ * legen (1.5): Wunschgroesse aus der Displayhoehe, dann
+ * die Zeilenhoehe als Integer-Obergrenze aus der Nenn-
+ * groesse (TiLcdLineHeight im Kern). Gemessen wird nichts
+ * (GrFontMetrics aus 1.4 ist raus, siehe FontBoxHeight-
+ * Kommentar oben): Die Obergrenze ist so grosszuegig,
+ * dass Bison fett auch auf Johannes' System vollstaendig
+ * in die Zeile passt. Ist die Zeile damit zu hoch fuer
+ * mindestens sechs Zeilen im Display, wird die naechst-
+ * kleinere Nenngroesse versucht, statt Zeilen abzu-
+ * schneiden. Reine Integer-Rechnung, kein Font-Treiber-
+ * und kein FP-Kontakt im Layout. */
+static void
+SetupLcdFont(void)
+{
+    static const byte cand[5] = { 18, 14, 12, 10, 9 };
+    word want = (word) ClampS((lcdB - lcdT) / 11, 9, 18);
+    int i;
+    lcdFont = SnapFontSize(FONTROLE_TEXT, want);
+    lcdLineH = TiLcdLineHeight(lcdFont);
+    for (i = 0; i < 5; i++) {
+        if (cand[i] > lcdFont) continue;
+        lcdFont = cand[i];
+        lcdLineH = TiLcdLineHeight(lcdFont);
+        if (TiLcdLineFits((sword) (lcdB - lcdT), lcdLineH)
+            || lcdFont <= 9)
+            break;
+    }
+}
+
+static void
+LcdTitle(const char *title)
+{
+    GArea(CL_LCDINK);
+    GrFillRect(curGs, lcdL, lcdT, lcdR, lcdT + lcdLineH + 2);
+    FontLbl(lcdFont, TRUE);
+    GText(CL_LCD);
+    DrawStr(lcdL + 4, lcdT + 1, title);
+    /* Modus-Anzeige rechts: 2ND/ALPHA und DEG/RAD */
+    {
+        char buf[24];
+        buf[0] = 0;
+        if (sMod2nd) sappend(buf, "2ND ", 24);
+        if (sModAlpha || sAlphaLock) sappend(buf, "ALPHA ", 24);
+        sappend(buf, tiDeg ? "DEG 1.8" : "RAD 1.8", 24);
+        DrawStrR(lcdR - 4, lcdT + 1, buf);
+    }
+}
+
+/* Nur die Eingabezeile unten im Display (mit Cursor).
+ * Beim Tippen wird ab 1.1 nur dieser Streifen in den Cache
+ * gemalt und geblittert, der Rest des Rechners bleibt
+ * stehen - so gibt es kein Schwarz mehr pro Tastendruck. */
+static void
+PaintHomeEditLine(void)
+{
+    sword y = lcdB - lcdLineH - 4;
+    int start = 0;
+    sword avail = lcdR - lcdL - 12;
+    FontText(lcdFont, FALSE);
+    GText(CL_LCDINK);
+    /* Sichtbaren Ausschnitt um den Cursor waehlen */
+    while (start < sEditCur
+           && (sword) GrTextWidth(curGs, sEdit + start,
+                                  sEditCur - start) > avail - 20)
+        start++;
+    DrawStr(lcdL + 4, y, sEdit + start);
+    DrawCursor(lcdL + 4 + (sword) GrTextWidth(curGs, sEdit + start,
+                                              sEditCur - start),
+               y, (word) (lcdLineH - 4));
+}
+
+/* Home-Screen: Verlauf oben, Eingabe unten mit Cursor. */
+static void
+PaintHome(void)
+{
+    sword y = lcdB - lcdLineH - 4;
+    int i, maxLines;
+    char buf[EXPRMAX];
+    PaintHomeEditLine();
+    /* Verlauf von unten nach oben, Ergebnis rechtsbuendig */
+    maxLines = (lcdB - lcdT) / lcdLineH - 1;
+    for (i = 0; i < sHistN && i < maxLines / 2; i++) {
+        int idx = sHistN - 1 - i;
+        sword ry = y - lcdLineH * (2 * i + 1);
+        sword ey = ry - lcdLineH;
+        if (ey < lcdT + 2) break;
+        FontNum(lcdFont, TRUE);
+        GText(CL_LCDINK);
+        FitText(sHistRes[idx], lcdR - lcdL - 16, buf, EXPRMAX);
+        DrawStrR(lcdR - 6, ry, buf);
+        FontText(lcdFont, FALSE);
+        FitText(sHistExpr[idx], lcdR - lcdL - 16, buf, EXPRMAX);
+        DrawStr(lcdL + 4, ey, buf);
+    }
+    if (sHistN == 0) {
+        FontLbl(lcdFont, FALSE);
+        GText(CL_LCDINK);
+        DrawStr(lcdL + 4, lcdT + 4, "Ti84 1.8");
+        FontText(lcdFont, FALSE);
+        DrawStr(lcdL + 4, lcdT + 4 + lcdLineH, "Ausdruck eingeben,");
+        DrawStr(lcdL + 4, lcdT + 4 + 2 * lcdLineH, "ENTER rechnet.");
+        DrawStr(lcdL + 4, lcdT + 4 + 3 * lcdLineH, "Y=, GRAPH, MATH ...");
+    }
+    /* Statuszeile oben rechts wie beim Vorbild */
+    FontLbl(lcdFont > 9 ? lcdFont - 1 : 9, FALSE);
+    GText(CL_LCDINK);
+    {
+        char buf2[24];
+        buf2[0] = 0;
+        if (sMod2nd) sappend(buf2, "2ND ", 24);
+        if (sModAlpha || sAlphaLock) sappend(buf2, "ALPHA ", 24);
+        sappend(buf2, tiDeg ? "DEG 1.8" : "RAD 1.8", 24);
+        DrawStrR(lcdR - 4, lcdT + 2, buf2);
+    }
+}
+
+/* Menue im Display: nummeriert, Auswahl invertiert. */
+static void
+PaintMenu(void)
+{
+    int i, rows;
+    sword y;
+    LcdTitle(sMenuTitle);
+    rows = (lcdB - lcdT - lcdLineH - 4) / lcdLineH;
+    if (rows < 1) rows = 1;
+    if (sMenuSel < sMenuScroll) sMenuScroll = sMenuSel;
+    if (sMenuSel >= sMenuScroll + rows) sMenuScroll = sMenuSel - rows + 1;
+    FontLbl(lcdFont, FALSE);
+    for (i = 0; i < rows && sMenuScroll + i < sMenuN; i++) {
+        int idx = sMenuScroll + i;
+        char buf[48];
+        y = lcdT + lcdLineH + 4 + i * lcdLineH;
+        if (idx == sMenuSel) {
+            GArea(CL_SEL);
+            GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+            GText(CL_LCD);
+        } else {
+            GText(CL_LCDINK);
+        }
+        buf[0] = 0;
+        appendLong(buf, (idx % 10) + 1 == 10 ? 0 : (idx % 10) + 1, 48);
+        sappend(buf, ":", 48);
+        sappend(buf, sMenuLbl[idx], 48);
+        DrawStr(lcdL + 6, y + 1, buf);
+    }
+}
+
+/* Feld-Editor (Y=, WINDOW, TBLSET, Finanzen, ...). */
+static void
+PaintFields(const char *title)
+{
+    int i, rows;
+    sword y;
+    char buf[EXPRMAX];
+    LcdTitle(title);
+    rows = (lcdB - lcdT - lcdLineH - 4) / lcdLineH;
+    if (rows < 1) rows = 1;
+    FontText(lcdFont, FALSE);
+    {
+        int start = 0;
+        /* Bei vielen Feldern (Y=) um die Auswahl scrollen */
+        if (sFieldN > rows) {
+            start = sFieldSel - rows / 2;
+            if (start < 0) start = 0;
+            if (start > sFieldN - rows) start = sFieldN - rows;
+        }
+    for (i = 0; i < sFieldN && i < rows; i++) {
+        int idx = start + i;
+        y = lcdT + lcdLineH + 4 + i * lcdLineH;
+        GText(CL_LCDINK);
+        DrawStr(lcdL + 4, y + 1, sFieldLbl[idx]);
+        {
+            sword vx = lcdL + 4 + (sword) GrTextWidth(curGs,
+                                    sFieldLbl[idx],
+                                    slen(sFieldLbl[idx])) + 4;
+            FitText(sFieldBuf[idx], lcdR - vx - 8, buf, EXPRMAX);
+            DrawStr(vx, y + 1, buf);
+            if (idx == sFieldSel) {
+                int cur = sFieldCur;
+                if (cur > slen(sFieldBuf[idx])) cur = slen(sFieldBuf[idx]);
+                DrawCursor(vx + (sword) GrTextWidth(curGs,
+                                    sFieldBuf[idx], cur),
+                           y + 1, (word) (lcdLineH - 5));
+            }
+        }
+    }
+    }
+}
+
+/* MODE-Bildschirm: Zeilen mit Auswahlmoeglichkeiten. */
+static const char *modeRows[8] = {
+    "Normal Sci Eng",
+    "Float 0 1 2 3 4 5 6 7 8 9",
+    "Radian Degree",
+    "Func Par Pol Seq",
+    "Connected Dot",
+    "Sequential Simul",
+    "Real a+bi re^itheta",
+    "Full Horiz G-T"
+};
+
+static int
+ModeSelOf(int row)
+{
+    switch (row) {
+    case 0: return tiSci;
+    case 1: return tiFix + 1;
+    case 2: return tiDeg;
+    case 3: return tiFuncMode;
+    case 4: return tiDot;
+    case 5: return sSimul;
+    case 6: return tiCplx;
+    default: return sSplit;
+    }
+}
+
+static void
+PaintMode(void)
+{
+    int r;
+    sword y, lh;
+    word modeFont;
+    LcdTitle("MODE");
+    /* Acht Zeilen plus Titel: Zeilenhoehe ans LCD anpassen,
+     * damit Full/Horiz/G-T auch klein sichtbar bleibt. */
+    lh = (lcdB - lcdT - 4) / 9;
+    if (lh > lcdLineH) lh = lcdLineH;
+    if (lh < 10) lh = 10;
+    /* Schrift so klein waehlen, dass ihre Box-Obergrenze
+     * in die Zeile passt (1.5, Integer statt GrFontMetrics),
+     * statt Ober-/Unterlaengen am Auswahlbalken abzu-
+     * schneiden. */
+    modeFont = (word) (lh > 12 ? lh - 3 : 9);
+    while (modeFont > 9
+           && TiFontBoxBound(modeFont) > lh - 2)
+        modeFont--;
+    for (r = 0; r < 8; r++) {
+        /* Woerter der Zeile einzeln zeichnen, gewaehltes invertiert */
+        char buf[64];
+        int i = 0, wordIdx = 0;
+        sword x = lcdL + 4;
+        y = lcdT + lh + 4 + r * lh;
+        if (y + lh > lcdB) break;
+        scopy(buf, modeRows[r], 64);
+        FontLbl(modeFont, r == sModeRow);
+        while (buf[i]) {
+            int j = i;
+            char w[16];
+            int n = 0;
+            sword ww;
+            while (buf[j] && buf[j] != ' ') {
+                if (n < 15) w[n++] = buf[j];
+                j++;
+            }
+            w[n] = 0;
+            ww = (sword) GrTextWidth(curGs, w, n);
+            if (x + ww > lcdR - 4) break;
+            if (wordIdx == ModeSelOf(r)) {
+                GArea(CL_SEL);
+                GrFillRect(curGs, x - 2, y, x + ww + 2, y + lh);
+                GText(CL_LCD);
+            } else {
+                GText(CL_LCDINK);
+            }
+            DrawStr(x, y + 1, w);
+            x += ww + lcdFont / 2 + 2;
+            wordIdx++;
+            i = buf[j] == ' ' ? j + 1 : j;
+        }
+    }
+}
+
+#pragma code_seg("DrawCode2")
+
+/* Graphen-Koordinaten: Fenster auf Display-Rechteck abbilden. */
+static sword grL, grT, grR, grB;
+/* Fensterwerte in Bildpunkte. Der Anteil wird geklemmt,
+ * bevor er in einen sword geht (1.2): Ein riesiger oder
+ * nicht-endlicher Funktionswert ergab sonst einen
+ * undefinierten Cast und Linien ins Nirgendwo. */
+static sword
+GraphPx(double x)
+{
+    double f;
+    if (!dfinite(x) || tiXmax <= tiXmin) return grL;
+    f = (x - tiXmin) / (tiXmax - tiXmin);
+    if (f < -1) f = -1;
+    if (f > 2) f = 2;
+    return grL + (sword) (f * (grR - grL));
+}
+static sword
+GraphPy(double y)
+{
+    double f;
+    if (!dfinite(y) || tiYmax <= tiYmin) return grB;
+    f = (y - tiYmin) / (tiYmax - tiYmin);
+    if (f < -1) f = -1;
+    if (f > 2) f = 2;
+    return grB - (sword) (f * (grB - grT));
+}
+
+/* Erste Y-Funktion mit Formfehler im Graphen (fuer die
+ * Fusszeile), -1 wenn alle in Ordnung sind. */
+static int sGraphErrYi = -1;
+static int sGraphErrCode;
+
+/* Eine Kurve aus Punkten zeichnen (verbunden oder Punkte). */
+static void
+DrawCurvePoint(sword px, sword py, sword *lastX, sword *lastY,
+               int *hasLast, byte col)
+{
+    if (px < grL || px > grR || py < grT - 40 || py > grB + 40) {
+        *hasLast = 0;
+        return;
+    }
+    if (py < grT) py = grT;
+    if (py > grB) py = grB;
+    if (tiDot) {
+        GArea(col);
+        GrFillRect(curGs, px - 1, py - 1, px + 1, py + 1);
+    } else if (*hasLast) {
+        GLine(col);
+        GrDrawLine(curGs, *lastX, *lastY, px, py);
+    }
+    *lastX = px; *lastY = py; *hasLast = 1;
+}
+
+/* Graphen-Bildschirm: Achsen, Gitter, alle aktiven Y-Funktionen
+ * (bzw. Par/Pol/Seq/STAT-PLOT), DRAW-Objekte, TRACE-Fadenkreuz.
+ * Bei Horiz/G-T wird das Display geteilt. */
+/* Graphen-Flaeche im Display (ohne Fusszeile, bei
+ * Horiz/G-T geteilt). Auch die Ueberlagerung braucht sie. */
+static void
+GraphGeom(void)
+{
+    sword msgH = lcdLineH + 2;
+    grL = lcdL; grT = lcdT; grR = lcdR; grB = lcdB - msgH;
+    if (sSplit == 1) grB = lcdT + (lcdB - lcdT) / 2;
+    if (sSplit == 2) grR = lcdL + (lcdR - lcdL) * 3 / 5;
+}
+
+/* Nur die ruhende Graphen-Szene: Achsen, Gitter, Kurven,
+ * DRAW-Objekte, Teilung. Fadenkreuz, Zoom-Ecke und
+ * Fusszeile stehen NICHT hier, sondern als Ueberlagerung
+ * auf dem Bildschirm (PaintGraphOverlay) - so muss beim
+ * TRACE-Bewegen keine Kurve neu ausgewertet werden, nur
+ * alte Kreuz-Position aus dem Cache zurueck und neue
+ * darueber (GeoDrum-1.1-Muster). */
+static void
+PaintGraph(void)
+{
+    int i, yi;
+    sGraphErrYi = -1;
+    sGraphErrCode = ERR_NONE;
+    GraphGeom();
+    /* Gitter */
+    if (sGridOn && TiWindowValid(tiXmin, tiXmax, tiXscl,
+                                 tiYmin, tiYmax, tiYscl)) {
+        double gx, gy;
+        int guard = 0;
+        GLine(CL_GRID);
+        for (gx = dfloor(tiXmin / tiXscl) * tiXscl; gx <= tiXmax
+             && guard++ < 220; gx += tiXscl) {
+            sword px = GraphPx(gx);
+            if (px >= grL && px <= grR)
+                GrDrawLine(curGs, px, grT, px, grB);
+        }
+        guard = 0;
+        for (gy = dfloor(tiYmin / tiYscl) * tiYscl; gy <= tiYmax
+             && guard++ < 220; gy += tiYscl) {
+            sword py = GraphPy(gy);
+            if (py >= grT && py <= grB)
+                GrDrawLine(curGs, grL, py, grR, py);
+        }
+    }
+    /* Achsen mit Teilstrichen */
+    if (sAxesOn) {
+        sword ax = GraphPx(0), ay = GraphPy(0);
+        double gx, gy;
+        GLine(CL_AXIS);
+        if (ax >= grL && ax <= grR) GrDrawLine(curGs, ax, grT, ax, grB);
+        if (ay >= grT && ay <= grB) GrDrawLine(curGs, grL, ay, grR, ay);
+        if (tiXscl > 0 && TiWindowValid(tiXmin, tiXmax, tiXscl,
+                                        tiYmin, tiYmax, tiYscl)) {
+            int guard = 0;
+            for (gx = dfloor(tiXmin / tiXscl) * tiXscl; gx <= tiXmax
+                 && guard++ < 220; gx += tiXscl) {
+                sword px = GraphPx(gx);
+                if (px >= grL && px <= grR && ay >= grT && ay <= grB)
+                    GrDrawLine(curGs, px, ay - 2, px, ay + 2);
+            }
+        }
+        if (tiYscl > 0 && TiWindowValid(tiXmin, tiXmax, tiXscl,
+                                        tiYmin, tiYmax, tiYscl)) {
+            int guard = 0;
+            for (gy = dfloor(tiYmin / tiYscl) * tiYscl; gy <= tiYmax
+                 && guard++ < 220; gy += tiYscl) {
+                sword py = GraphPy(gy);
+                if (py >= grT && py <= grB && ax >= grL && ax <= grR)
+                    GrDrawLine(curGs, ax - 2, py, ax + 2, py);
+            }
+        }
+        if (sLabelOn) {
+            FontLbl(lcdFont > 9 ? lcdFont - 1 : 9, FALSE);
+            GText(CL_LCDINK);
+            DrawStrR(grR - 2, ay >= grT && ay < grB - lcdLineH
+                     ? ay + 2 : grB - lcdLineH, "X");
+            DrawStr(ax + 3 < grR - 8 ? ax + 3 : grL + 2, grT + 1, "Y");
+        }
+    }
+    /* Kurven je nach Modus */
+    if (sPlotOn) {
+        /* STAT PLOT: Scatter/XYLine/Histogram/Boxplot aus L1/L2 */
+        int n = tiListLen[sPlotLX];
+        byte col = CL_CURVE0;
+        if (sPlotType == 2) {
+            /* Histogramm: 10 Klassen ueber den L1-Bereich */
+            double mn = 0, mx = 0, bw;
+            int bins[10], k;
+            for (k = 0; k < 10; k++) bins[k] = 0;
+            for (i = 0; i < n; i++) {
+                if (i == 0 || tiList[sPlotLX][i] < mn) mn = tiList[sPlotLX][i];
+                if (i == 0 || tiList[sPlotLX][i] > mx) mx = tiList[sPlotLX][i];
+            }
+            if (mx <= mn) mx = mn + 1;
+            bw = (mx - mn) / 10;
+            for (i = 0; i < n; i++) {
+                k = (int) ((tiList[sPlotLX][i] - mn) / bw);
+                if (k > 9) k = 9;
+                if (k >= 0) bins[k]++;
+            }
+            for (k = 0; k < 10; k++) {
+                sword x0 = GraphPx(mn + k * bw);
+                sword x1 = GraphPx(mn + (k + 1) * bw);
+                sword y0 = GraphPy(bins[k]);
+                sword y1 = GraphPy(0);
+                GArea(col);
+                GrFillRect(curGs, x0 + 1, y0, x1 - 1, y1);
+                GLine(CL_LCDINK);
+                GrDrawRect(curGs, x0 + 1, y0, x1 - 1, y1);
+            }
+        } else if (sPlotType == 3) {
+            /* Boxplot: Min, Q1, Median, Q3, Max von L1 */
+            double q1, med, q3, mn = 0, mx = 0;
+            sword cy = (grT + grB) / 2, hh = (grB - grT) / 6;
+            ListQuartiles(sPlotLX, &q1, &med, &q3);
+            for (i = 0; i < n; i++) {
+                if (i == 0 || tiList[sPlotLX][i] < mn) mn = tiList[sPlotLX][i];
+                if (i == 0 || tiList[sPlotLX][i] > mx) mx = tiList[sPlotLX][i];
+            }
+            GLine(col);
+            GrDrawLine(curGs, GraphPx(mn), cy, GraphPx(q1), cy);
+            GrDrawLine(curGs, GraphPx(q3), cy, GraphPx(mx), cy);
+            GrDrawRect(curGs, GraphPx(q1), cy - hh, GraphPx(q3), cy + hh);
+            GrDrawLine(curGs, GraphPx(med), cy - hh, GraphPx(med), cy + hh);
+            GrDrawLine(curGs, GraphPx(mn), cy - hh / 2, GraphPx(mn), cy + hh / 2);
+            GrDrawLine(curGs, GraphPx(mx), cy - hh / 2, GraphPx(mx), cy + hh / 2);
+        } else {
+            int m = tiListLen[sPlotLY];
+            sword lx = 0, ly = 0;
+            int has = 0;
+            if (m < n) n = m;
+            for (i = 0; i < n; i++) {
+                sword px = GraphPx(tiList[sPlotLX][i]);
+                sword py = GraphPy(tiList[sPlotLY][i]);
+                if (sPlotType == 1 && has) {
+                    GLine(col);
+                    GrDrawLine(curGs, lx, ly, px, py);
+                }
+                GArea(col);
+                GrFillRect(curGs, px - 2, py - 2, px + 2, py + 2);
+                lx = px; ly = py; has = 1;
+            }
+        }
+    } else if (tiFuncMode == 1) {
+        /* Par: X1T/Y1T .. X3T/Y3T, T von Tmin bis Tmax */
+        int p;
+        for (p = 0; p < 3; p++) {
+            sword lx = 0, ly = 0;
+            int has = 0, steps;
+            double t;
+            if (!tiPar[p][0][0] || !tiPar[p][1][0]) continue;
+            steps = (grR - grL) * 2;
+            for (i = 0; i <= steps; i++) {
+                Val vx, vy;
+                t = tiTmin + (tiTmax - tiTmin) * i / steps;
+                /* T steht in der Variablen T und als X */
+                tiVar['T' - 'A'].re = t;
+                if (EvalExpr(tiPar[p][0], t, 1, &vx)) { has = 0; continue; }
+                if (EvalExpr(tiPar[p][1], t, 1, &vy)) { has = 0; continue; }
+                DrawCurvePoint(GraphPx(vx.c.re), GraphPy(vy.c.re),
+                               &lx, &ly, &has, (byte) (CL_CURVE0 + p));
+            }
+        }
+    } else if (tiFuncMode == 2) {
+        /* Pol: r1..r3 ueber theta */
+        int p;
+        for (p = 0; p < 3; p++) {
+            sword lx = 0, ly = 0;
+            int has = 0, steps;
+            if (!tiPol[p][0]) continue;
+            steps = (grR - grL) * 2;
+            for (i = 0; i <= steps; i++) {
+                Val vr;
+                double th = tiTmin + (tiTmax - tiTmin) * i / steps;
+                tiVar[26].re = th;
+                if (EvalExpr(tiPol[p], th, 1, &vr)) { has = 0; continue; }
+                DrawCurvePoint(GraphPx(vr.c.re * dcos(th)),
+                               GraphPy(vr.c.re * dsin(th)),
+                               &lx, &ly, &has, (byte) (CL_CURVE0 + p));
+            }
+        }
+    } else if (tiFuncMode == 3) {
+        /* Seq: u(n) als Punkte */
+        int nn;
+        for (nn = 1; nn <= 50; nn++) {
+            Val v;
+            tiVar['N' - 'A'].re = nn;
+            if (!tiSeqF[0][0]) break;
+            if (EvalExpr(tiSeqF[0], nn, 1, &v)) continue;
+            GArea(CL_CURVE0);
+            GrFillRect(curGs, GraphPx(nn) - 2, GraphPy(v.c.re) - 2,
+                       GraphPx(nn) + 2, GraphPy(v.c.re) + 2);
+        }
+    } else {
+        /* Func: Y1..Y0, je Spalte ein Punkt. Formfehler
+         * (sin(2) werden nicht gezeichnet, aber in der
+         * Fusszeile gemeldet statt still leer zu bleiben. */
+        sword step = (grR - grL) > 240 ? 2 : 1;
+        sGraphErrYi = FirstBadYFunc(&sGraphErrCode);
+        for (yi = 0; yi < NYFUNC; yi++) {
+            sword lx = 0, ly = 0, px;
+            int has = 0;
+            if (!tiYOn[yi] || !tiY[yi][0]) continue;
+            for (px = grL; px <= grR; px += step) {
+                double x = tiXmin + (tiXmax - tiXmin)
+                         * (px - grL) / (grR - grL);
+                double y;
+                calcErr = ERR_NONE;
+                y = EvalYAt(yi, x);
+                if (calcErr) { has = 0; continue; }
+                DrawCurvePoint(px, GraphPy(y), &lx, &ly, &has,
+                               (byte) (CL_CURVE0 + yi));
+            }
+        }
+        calcErr = ERR_NONE;
+    }
+    /* DRAW-Objekte */
+    for (i = 0; i < sDrawN; i++) {
+        byte col = CL_LCDINK;
+        GLine(col);
+        switch (sDrawKind[i]) {
+        case 1:
+            GrDrawLine(curGs, GraphPx(sDrawP[i][0]), GraphPy(sDrawP[i][1]),
+                       GraphPx(sDrawP[i][2]), GraphPy(sDrawP[i][3]));
+            break;
+        case 2:
+            GrDrawLine(curGs, grL, GraphPy(sDrawP[i][0]),
+                       grR, GraphPy(sDrawP[i][0]));
+            break;
+        case 3:
+            GrDrawLine(curGs, GraphPx(sDrawP[i][0]), grT,
+                       GraphPx(sDrawP[i][0]), grB);
+            break;
+        case 4: {   /* Tangente an Y1 bei x */
+            double x0 = sDrawP[i][0], y0, m;
+            calcErr = ERR_NONE;
+            y0 = EvalYAt(0, x0);
+            m = GraphDeriv(0, x0);
+            calcErr = ERR_NONE;
+            GrDrawLine(curGs, GraphPx(tiXmin),
+                       GraphPy(y0 + m * (tiXmin - x0)),
+                       GraphPx(tiXmax),
+                       GraphPy(y0 + m * (tiXmax - x0)));
+            break;
+        }
+        case 5: {
+            sword cx = GraphPx(sDrawP[i][0]), cy = GraphPy(sDrawP[i][1]);
+            sword rx = GraphPx(sDrawP[i][0] + sDrawP[i][2]) - cx;
+            sword ry = cy - GraphPy(sDrawP[i][1] + sDrawP[i][2]);
+            if (rx < 1) rx = 1;
+            if (ry < 1) ry = 1;
+            GrDrawEllipse(curGs, cx - rx, cy - ry, cx + rx, cy + ry);
+            break;
+        }
+        case 6: {   /* Shade zwischen Y1 und Y2 */
+            sword px;
+            for (px = grL; px <= grR; px += 3) {
+                double x = tiXmin + (tiXmax - tiXmin)
+                         * (px - grL) / (grR - grL);
+                double y1, y2;
+                calcErr = ERR_NONE;
+                y1 = EvalYAt(0, x);
+                if (calcErr) continue;
+                y2 = EvalYAt(1, x);
+                if (calcErr) continue;
+                GLine(CL_GRID);
+                GrDrawLine(curGs, px, GraphPy(y1), px, GraphPy(y2));
+            }
+            calcErr = ERR_NONE;
+            break;
+        }
+        case 7:
+            FontText(lcdFont, FALSE);
+            GText(CL_LCDINK);
+            DrawStr(GraphPx(sDrawP[i][0]), GraphPy(sDrawP[i][1]),
+                    sDrawTxt[i]);
+            break;
+        }
+    }
+    /* Geteiltes Display: unten Home-Zeile bzw. rechts Tabelle */
+    if (sSplit == 1) {
+        FontText(lcdFont, FALSE);
+        GText(CL_LCDINK);
+        DrawStr(lcdL + 4, lcdT + (lcdB - lcdT) / 2 + 4, sEdit);
+    } else if (sSplit == 2) {
+        int r;
+        FontNum(lcdFont, FALSE);
+        GText(CL_LCDINK);
+        for (r = 0; r < 6; r++) {
+            double x = tiTblStart + r * tiTblDelta, y;
+            char bx[40], by[40], line[64];
+            calcErr = ERR_NONE;
+            y = EvalYAt(0, x);
+            FmtNum(x, bx);
+            if (calcErr) scopy(by, "ERR", 40);
+            else FmtNum(y, by);
+            calcErr = ERR_NONE;
+            line[0] = 0;
+            sappend(line, bx, 64);
+            sappend(line, " ", 64);
+            sappend(line, by, 64);
+            DrawStr(grR + 6, lcdT + 4 + r * lcdLineH, line);
+        }
+    }
+}
+
+/* Ueberlagerung auf dem Bildschirm (curGs ist der
+ * Bildschirm-Kontext, Display-Geometrie steht in lcd*):
+ * TRACE-Fadenkreuz, Zoom-Box-Ecke und Fusszeile. Merkt
+ * sich ihre Ausschnitte in sOvCross/sOvFooter, damit die
+ * alte Position spaeter aus dem Cache wiederhergestellt
+ * werden kann. Ausserhalb des Graphen tut sie nichts. */
+static void
+PaintGraphOverlay(void)
+{
+    sOvShown = 0;
+    sOvCross.l = sOvCross.r = sOvCross.t = sOvCross.b = 0;
+    sOvFooter.l = lcdL; sOvFooter.r = lcdR;
+    sOvFooter.t = lcdB - lcdLineH - 2; sOvFooter.b = lcdB;
+    if (sScreen != SCR_GRAPH || sErrShow || sOff) return;
+    GraphGeom();
+    /* TRACE-Fadenkreuz */
+    if (sTrace && tiFuncMode == 0 && !sPlotOn) {
+        double y;
+        sword px, py;
+        calcErr = ERR_NONE;
+        y = EvalYAt(sTraceFunc, sTraceX);
+        if (!calcErr) {
+            px = GraphPx(sTraceX);
+            py = GraphPy(y);
+            if (py < grT) py = grT;
+            if (py > grB) py = grB;
+            GLine(CL_LCDINK);
+            GrDrawLine(curGs, px - 6, py, px + 6, py);
+            GrDrawLine(curGs, px, py - 6, px, py + 6);
+            GArea(CL_LCDINK);
+            GrFillRect(curGs, px - 1, py - 1, px + 1, py + 1);
+            sOvCross.l = px - 7; sOvCross.r = px + 8;
+            sOvCross.t = py - 7; sOvCross.b = py + 8;
+            if (sOvCross.l < lcdL) sOvCross.l = lcdL;
+            if (sOvCross.r > lcdR) sOvCross.r = lcdR;
+            if (sOvCross.t < lcdT) sOvCross.t = lcdT;
+            if (sOvCross.b > lcdB) sOvCross.b = lcdB;
+            if (!sGraphMsg[0]) {
+                char bx[40], by[40];
+                sappend(sGraphMsg, "Y", 64);
+                appendLong(sGraphMsg,
+                           sTraceFunc == 9 ? 0 : sTraceFunc + 1, 64);
+                sappend(sGraphMsg, " X=", 64);
+                FmtNum(sTraceX, bx);
+                sappend(sGraphMsg, bx, 64);
+                sappend(sGraphMsg, " Y=", 64);
+                FmtNum(y, by);
+                sappend(sGraphMsg, by, 64);
+            }
+        }
+        calcErr = ERR_NONE;
+    }
+    /* Zoom-Box-Ecke */
+    if (sZoomBox == 2) {
+        sword px = GraphPx(sZoomX1), py = GraphPy(sZoomY1);
+        GLine(CL_LCDINK);
+        GrDrawLine(curGs, px - 5, py, px + 5, py);
+        GrDrawLine(curGs, px, py - 5, px, py + 5);
+        if (sOvCross.r <= sOvCross.l) {
+            sOvCross.l = px - 6; sOvCross.r = px + 7;
+            sOvCross.t = py - 6; sOvCross.b = py + 7;
+            if (sOvCross.l < lcdL) sOvCross.l = lcdL;
+            if (sOvCross.r > lcdR) sOvCross.r = lcdR;
+            if (sOvCross.t < lcdT) sOvCross.t = lcdT;
+            if (sOvCross.b > lcdB) sOvCross.b = lcdB;
+        }
+    }
+    /* Fusszeile: Nachricht oder Koordinaten */
+    FontLbl(lcdFont, FALSE);
+    GText(CL_LCDINK);
+    if (sGraphMsg[0])
+        DrawStr(lcdL + 4, lcdB - lcdLineH, sGraphMsg);
+    else if (sGraphErrYi >= 0) {
+        char buf[40];
+        buf[0] = 0;
+        sappend(buf, "Y", 40);
+        appendLong(buf, sGraphErrYi == 9 ? 0 : sGraphErrYi + 1, 40);
+        sappend(buf, " ", 40);
+        sappend(buf, ErrText(sGraphErrCode), 40);
+        DrawStr(lcdL + 4, lcdB - lcdLineH, buf);
+    }
+    else if (sZoomBox)
+        DrawStr(lcdL + 4, lcdB - lcdLineH,
+                sZoomBox == 1 ? "ZBox: 1. Ecke, ENTER"
+                              : "ZBox: 2. Ecke, ENTER");
+    else if (sCalcPrompt)
+        DrawStr(lcdL + 4, lcdB - lcdLineH, "CALC: Wert eingeben");
+    sOvShown = 1;
+}
+
+/* Wertetabelle: X und die ersten beiden aktiven Funktionen. */
+static void
+PaintTable(void)
+{
+    int r, rows, f1 = -1, f2 = -1, yi;
+    sword colW;
+    LcdTitle("TABLE");
+    for (yi = 0; yi < NYFUNC; yi++) {
+        if (tiYOn[yi] && tiY[yi][0]) {
+            if (f1 < 0) f1 = yi;
+            else if (f2 < 0) f2 = yi;
+        }
+    }
+    colW = (lcdR - lcdL) / 3;
+    FontLbl(lcdFont, TRUE);
+    GText(CL_LCDINK);
+    DrawStr(lcdL + 4, lcdT + lcdLineH + 2, "X");
+    if (f1 >= 0) {
+        char b[8];
+        b[0] = 'Y';
+        b[1] = (char) ('0' + (f1 == 9 ? 0 : f1 + 1));
+        b[2] = 0;
+        DrawStr(lcdL + colW + 4, lcdT + lcdLineH + 2, b);
+    }
+    if (f2 >= 0) {
+        char b[8];
+        b[0] = 'Y';
+        b[1] = (char) ('0' + (f2 == 9 ? 0 : f2 + 1));
+        b[2] = 0;
+        DrawStr(lcdL + 2 * colW + 4, lcdT + lcdLineH + 2, b);
+    }
+    rows = (lcdB - lcdT - 2 * lcdLineH - 6) / lcdLineH;
+    FontNum(lcdFont, FALSE);
+    for (r = 0; r < rows; r++) {
+        double x = tiTblStart + (sTblScroll + r) * tiTblDelta;
+        char bx[40], by[40];
+        sword y = lcdT + 2 * lcdLineH + 4 + r * lcdLineH;
+        FmtNum(x, bx);
+        DrawStr(lcdL + 4, y, bx);
+        if (f1 >= 0) {
+            double yv;
+            calcErr = ERR_NONE;
+            yv = EvalYAt(f1, x);
+            if (calcErr) scopy(by, "ERR", 40);
+            else FmtNum(yv, by);
+            calcErr = ERR_NONE;
+            DrawStr(lcdL + colW + 4, y, by);
+        }
+        if (f2 >= 0) {
+            double yv;
+            calcErr = ERR_NONE;
+            yv = EvalYAt(f2, x);
+            if (calcErr) scopy(by, "ERR", 40);
+            else FmtNum(yv, by);
+            calcErr = ERR_NONE;
+            DrawStr(lcdL + 2 * colW + 4, y, by);
+        }
+    }
+}
+
+/* Listen-Editor (STAT > EDIT): drei Listen sichtbar. */
+static void
+PaintListEdit(void)
+{
+    int c, r, rows;
+    sword colW;
+    LcdTitle("STAT EDIT");
+    colW = (lcdR - lcdL) / 3;
+    rows = (lcdB - lcdT - 3 * lcdLineH - 6) / lcdLineH;
+    if (rows < 1) rows = 1;
+    for (c = 0; c < 3; c++) {
+        int li = sListCol + c;
+        char b[8];
+        if (li >= NLIST) break;
+        b[0] = 'L'; b[1] = (char) ('1' + li); b[2] = 0;
+        FontLbl(lcdFont, TRUE);
+        GText(CL_LCDINK);
+        DrawStr(lcdL + c * colW + 4, lcdT + lcdLineH + 2, b);
+        FontNum(lcdFont, FALSE);
+        for (r = 0; r < rows; r++) {
+            int idx = r;
+            sword y = lcdT + 2 * lcdLineH + 4 + r * lcdLineH;
+            char bv[40];
+            if (sListRow >= rows) idx = sListRow - rows + 1 + r;
+            if (idx < tiListLen[li]) FmtNum(tiList[li][idx], bv);
+            else scopy(bv, "-", 40);
+            if (li == sListCol && idx == sListRow) {
+                GArea(CL_SEL);
+                GrFillRect(curGs, lcdL + c * colW + 2, y,
+                           lcdL + (c + 1) * colW - 2, y + lcdLineH);
+                GText(CL_LCD);
+            } else {
+                GText(CL_LCDINK);
+            }
+            DrawStr(lcdL + c * colW + 4, y + 1, bv);
+        }
+    }
+    /* Eingabezeile fuer die gewaehlte Zelle */
+    FontText(lcdFont, FALSE);
+    GText(CL_LCDINK);
+    {
+        char buf[64];
+        buf[0] = 0;
+        sappend(buf, "L", 64);
+        appendLong(buf, sListCol + 1, 64);
+        sappend(buf, "(", 64);
+        appendLong(buf, sListRow + 1, 64);
+        sappend(buf, ")=", 64);
+        sappend(buf, sCellBuf, 64);
+        DrawStr(lcdL + 4, lcdB - lcdLineH, buf);
+        DrawCursor(lcdL + 4 + (sword) GrTextWidth(curGs, buf, slen(buf)),
+                   lcdB - lcdLineH, (word) (lcdLineH - 4));
+    }
+}
+
+/* Matrix-Editor. */
+static void
+PaintMatEdit(void)
+{
+    int r, c;
+    sword cellW, cellH;
+    char title[32];
+    title[0] = 0;
+    sappend(title, "MATRIX [", 32);
+    {
+        char b[2];
+        b[0] = (char) ('A' + sMatSel); b[1] = 0;
+        sappend(title, b, 32);
+    }
+    sappend(title, "] ", 32);
+    appendLong(title, tiMatR[sMatSel], 32);
+    sappend(title, "x", 32);
+    appendLong(title, tiMatC[sMatSel], 32);
+    LcdTitle(title);
+    cellW = (lcdR - lcdL - 8) / (tiMatC[sMatSel] > 0 ? tiMatC[sMatSel] : 1);
+    cellH = lcdLineH + 4;
+    FontNum(lcdFont, FALSE);
+    for (r = 0; r < tiMatR[sMatSel]; r++) {
+        for (c = 0; c < tiMatC[sMatSel]; c++) {
+            sword x = lcdL + 4 + c * cellW;
+            sword y = lcdT + lcdLineH + 6 + r * cellH;
+            char bv[40];
+            if (y + cellH > lcdB - lcdLineH) break;
+            FmtNum(tiMat[sMatSel][r][c], bv);
+            if (r == sMatRow && c == sMatCol) {
+                GArea(CL_SEL);
+                GrFillRect(curGs, x, y, x + cellW - 2, y + cellH);
+                GText(CL_LCD);
+            } else {
+                GText(CL_LCDINK);
+            }
+            DrawStr(x + 3, y + 2, bv);
+        }
+    }
+    FontText(lcdFont, FALSE);
+    GText(CL_LCDINK);
+    {
+        char buf[64];
+        buf[0] = 0;
+        sappend(buf, "[", 64);
+        {
+            char b[2];
+            b[0] = (char) ('A' + sMatSel); b[1] = 0;
+            sappend(buf, b, 64);
+        }
+        sappend(buf, "](", 64);
+        appendLong(buf, sMatRow + 1, 64);
+        sappend(buf, ",", 64);
+        appendLong(buf, sMatCol + 1, 64);
+        sappend(buf, ")=", 64);
+        sappend(buf, sCellBuf, 64);
+        DrawStr(lcdL + 4, lcdB - lcdLineH, buf);
+        DrawCursor(lcdL + 4 + (sword) GrTextWidth(curGs, buf, slen(buf)),
+                   lcdB - lcdLineH, (word) (lcdLineH - 4));
+    }
+}
+
+/* Katalog aller Funktionen (durchsuchbar wie Calculate84). */
+static const char *catalogItems[] = {
+    "abs(", "angle(", "asin(", "acos(", "atan(", "binomcdf(",
+    "binompdf(", "chi2cdf(", "chi2pdf(", "conj(", "cos(",
+    "cumSum(", "deltaList(", "det(", "dim(", "expReg",
+    "fMax(", "fMin(", "fnInt(", "gcd(", "iPart(", "fPart(",
+    "imag(", "int(", "invNorm(", "lcm(", "LinReg", "ln(",
+    "log(", "logBASE(", "max(", "mean(", "median(", "min(",
+    "nCr", "nDeriv(", "normalcdf(", "normalpdf(", "nPr",
+    "poissoncdf(", "poissonpdf(", "prod(", "QuadReg",
+    "rand", "randBin(", "randInt(", "randNorm(", "real(",
+    "round(", "seq(", "sin(", "solve(", "SortA(", "SortD(",
+    "sqrt(", "stdDev(", "sum(", "tan(", "tcdf(", "tpdf(",
+    "variance(", 0
+};
+
+static int
+CatalogCount(void)
+{
+    int n = 0, i;
+    for (i = 0; catalogItems[i]; i++) {
+        if (!sCatFilter[0]
+            || StartsWith(catalogItems[i], sCatFilter))
+            n++;
+    }
+    return n;
+}
+
+static const char *
+CatalogItem(int idx)
+{
+    int n = 0, i;
+    for (i = 0; catalogItems[i]; i++) {
+        if (!sCatFilter[0]
+            || StartsWith(catalogItems[i], sCatFilter)) {
+            if (n == idx) return catalogItems[i];
+            n++;
+        }
+    }
+    return "";
+}
+
+static void
+PaintCatalog(void)
+{
+    int i, rows, n = CatalogCount();
+    char title[32];
+    title[0] = 0;
+    sappend(title, "CATALOG ", 32);
+    sappend(title, sCatFilter, 32);
+    LcdTitle(title);
+    rows = (lcdB - lcdT - lcdLineH - 4) / lcdLineH;
+    if (rows < 1) rows = 1;
+    if (sCatSel >= n) sCatSel = n > 0 ? n - 1 : 0;
+    if (sCatSel < sCatScroll) sCatScroll = sCatSel;
+    if (sCatSel >= sCatScroll + rows) sCatScroll = sCatSel - rows + 1;
+    FontLbl(lcdFont, FALSE);
+    for (i = 0; i < rows && sCatScroll + i < n; i++) {
+        int idx = sCatScroll + i;
+        sword y = lcdT + lcdLineH + 4 + i * lcdLineH;
+        if (idx == sCatSel) {
+            GArea(CL_SEL);
+            GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+            GText(CL_LCD);
+        } else {
+            GText(CL_LCDINK);
+        }
+        DrawStr(lcdL + 6, y + 1, CatalogItem(idx));
+    }
+    if (n == 0) {
+        GText(CL_LCDINK);
+        DrawStr(lcdL + 6, lcdT + lcdLineH + 6, "nichts gefunden");
+    }
+}
+
+/* Info-/Ergebnis-Bildschirm mit Textzeilen. */
+static void
+PaintInfo(void)
+{
+    int i;
+    /* Viele Zeilen (About-Diagnose): kleiner setzen, damit
+     * alle auf einen Screenshot passen. */
+    sword step = sInfoN > 5 ? lcdLineH - 5 : lcdLineH;
+    LcdTitle(sInfoLines[0]);
+    FontText(sInfoN > 5 ? lcdFont - 2 : lcdFont, FALSE);
+    GText(CL_LCDINK);
+    for (i = 1; i < sInfoN; i++) {
+        sword y = lcdT + lcdLineH + 4 + (i - 1) * step;
+        if (y + step > lcdB) break;
+        DrawStr(lcdL + 4, y, sInfoLines[i]);
+    }
+}
+
+/* Einheiten-Umrechnung. */
+static void
+PaintUnit(void)
+{
+    int r;
+    char buf[64], bv[40];
+    double v;
+    Val val;
+    LcdTitle("EINHEITEN");
+    FontLbl(lcdFont, FALSE);
+    for (r = 0; r < 4; r++) {
+        sword y = lcdT + lcdLineH + 4 + r * lcdLineH;
+        buf[0] = 0;
+        if (r == 0) {
+            sappend(buf, "Gruppe: ", 64);
+            sappend(buf, sUnitGroup < 7 ? unitGroupNames[sUnitGroup]
+                                        : "Temperatur", 64);
+        } else if (r == 1) {
+            sappend(buf, "Von: ", 64);
+            sappend(buf, sUnitGroup < 7
+                    ? unitGroups[sUnitGroup][sUnitFrom].name
+                    : (sUnitFrom == 0 ? "Grad C"
+                       : sUnitFrom == 1 ? "Grad F" : "Kelvin"), 64);
+        } else if (r == 2) {
+            sappend(buf, "Nach: ", 64);
+            sappend(buf, sUnitGroup < 7
+                    ? unitGroups[sUnitGroup][sUnitTo].name
+                    : (sUnitTo == 0 ? "Grad C"
+                       : sUnitTo == 1 ? "Grad F" : "Kelvin"), 64);
+        } else {
+            sappend(buf, "Wert: ", 64);
+            sappend(buf, sCellBuf, 64);
+        }
+        if (r == sUnitRow) {
+            GArea(CL_SEL);
+            GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+            GText(CL_LCD);
+        } else {
+            GText(CL_LCDINK);
+        }
+        DrawStr(lcdL + 6, y + 1, buf);
+    }
+    /* Ergebnis */
+    v = 0;
+    if (EvalExpr(sCellBuf[0] ? sCellBuf : "0", 0, 0, &val) == 0)
+        v = ValReal(&val);
+    calcErr = ERR_NONE;
+    if (sUnitGroup < 7)
+        v = UnitConvert(sUnitGroup, sUnitFrom, sUnitTo, v);
+    else
+        v = TempConvert(sUnitFrom, sUnitTo, v);
+    FmtNum(v, bv);
+    FontNum(lcdFont, TRUE);
+    GText(CL_LCDINK);
+    buf[0] = 0;
+    sappend(buf, "= ", 64);
+    sappend(buf, bv, 64);
+    sappend(buf, " ", 64);
+    sappend(buf, sUnitGroup < 7
+            ? unitGroups[sUnitGroup][sUnitTo].name
+            : (sUnitTo == 0 ? "Grad C"
+               : sUnitTo == 1 ? "Grad F" : "Kelvin"), 64);
+    DrawStr(lcdL + 6, lcdT + lcdLineH + 4 + 5 * lcdLineH, buf);
+    FontLbl(lcdFont, FALSE);
+    DrawStr(lcdL + 6, lcdB - lcdLineH, "Pfeile waehlen, Zahl tippen");
+}
+
+/* STAT-PLOT-Einstellung. */
+static void
+PaintPlotSet(void)
+{
+    static const char *types[4] = {
+        "Scatter", "XYLine", "Histogram", "Boxplot"
+    };
+    int r;
+    char buf[64];
+    LcdTitle("STAT PLOT");
+    FontLbl(lcdFont, FALSE);
+    for (r = 0; r < 4; r++) {
+        sword y = lcdT + lcdLineH + 4 + r * lcdLineH;
+        buf[0] = 0;
+        if (r == 0) {
+            sappend(buf, "Plot: ", 64);
+            sappend(buf, sPlotOn ? "On" : "Off", 64);
+        } else if (r == 1) {
+            sappend(buf, "Typ: ", 64);
+            sappend(buf, types[sPlotType], 64);
+        } else if (r == 2) {
+            sappend(buf, "Xlist: L", 64);
+            appendLong(buf, sPlotLX + 1, 64);
+        } else {
+            sappend(buf, "Ylist: L", 64);
+            appendLong(buf, sPlotLY + 1, 64);
+        }
+        if (r == sUnitRow) {
+            GArea(CL_SEL);
+            GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+            GText(CL_LCD);
+        } else {
+            GText(CL_LCDINK);
+        }
+        DrawStr(lcdL + 6, y + 1, buf);
+    }
+    GText(CL_LCDINK);
+    DrawStr(lcdL + 6, lcdB - lcdLineH, "GRAPH zeichnet den Plot");
+}
+
+/* Programm-Liste und Ausgabe. */
+static void
+PaintPrgm(void)
+{
+    int i;
+    LcdTitle("PRGM");
+    FontLbl(lcdFont, FALSE);
+    for (i = 0; i < NPROG; i++) {
+        sword y = lcdT + lcdLineH + 4 + i * lcdLineH;
+        char buf[48];
+        buf[0] = 0;
+        appendLong(buf, i + 1, 48);
+        sappend(buf, ":", 48);
+        sappend(buf, tiProgName[i], 48);
+        if (i == sProgSel) {
+            GArea(CL_SEL);
+            GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+            GText(CL_LCD);
+        } else {
+            GText(CL_LCDINK);
+        }
+        DrawStr(lcdL + 6, y + 1, buf);
+    }
+    GText(CL_LCDINK);
+    DrawStr(lcdL + 6, lcdT + lcdLineH + 4 + 4 * lcdLineH,
+            "ENTER: ausfuehren");
+    DrawStr(lcdL + 6, lcdT + lcdLineH + 4 + 5 * lcdLineH,
+            "DEL: bearbeiten");
+}
+
+static void
+PaintPrgmOut(void)
+{
+    int i;
+    LcdTitle(tiProgName[sProgSel]);
+    FontText(lcdFont, FALSE);
+    GText(CL_LCDINK);
+    for (i = 0; i < prgmOutN; i++) {
+        sword y = lcdT + lcdLineH + 4 + i * lcdLineH;
+        if (y + lcdLineH > lcdB - lcdLineH) break;
+        DrawStr(lcdL + 4, y, prgmOut[i]);
+    }
+    DrawStr(lcdL + 4, lcdB - lcdLineH, "Done");
+}
+
+/* Fehleranzeige wie beim Vorbild: ERR:... mit Quit/Goto. */
+static void
+PaintError(void)
+{
+    sword y = lcdT + lcdLineH;
+    GArea(CL_LCD);
+    GrFillRect(curGs, lcdL, lcdT, lcdR, lcdB);
+    FontText(lcdFont, TRUE);
+    GText(CL_LCDINK);
+    /* Schnappschuss statt globalem calcErr (1.3): Beim
+     * Zeichnen kann calcErr laengst ueberschrieben sein
+     * (Graphen-/Verlaufs-Malerei), dann stuende hier der
+     * falsche Fehler - z. B. ERR:OVERFLOW fuer alles. */
+    DrawStr(lcdL + 4, y, ErrText(sErrCode));
+    FontLbl(lcdFont, FALSE);
+    y += 2 * lcdLineH;
+    if (sErrSel == 0) {
+        GArea(CL_SEL);
+        GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+        GText(CL_LCD);
+    }
+    DrawStr(lcdL + 6, y + 1, "1:Quit");
+    y += lcdLineH;
+    GText(CL_LCDINK);
+    if (sErrSel == 1) {
+        GArea(CL_SEL);
+        GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
+        GText(CL_LCD);
+    }
+    DrawStr(lcdL + 6, y + 1, "2:Goto");
+}
+
+#pragma code_seg("DrawCode")
+
+/* Eine Taste zeichnen: Zweitbeschriftung darueber (2nd blau
+ * links, ALPHA gruen rechts, Esquire), Taste mit Haupt-
+ * beschriftung (Berkeley, Zahlen Bison). Gedrueckt = heller
+ * und leicht versetzt. Pfeiltasten bekommen ein Dreieck
+ * (Symbol, das es in den Systemschriften nicht gibt). */
+static void
+PaintKey(int key, sword bl, sword bt, sword br, sword bb)
+{
+    sword l, t, r, b, bw;
+    word mainSize, subSize;
+    byte fill, txt;
+    KeyRect(key, bl, bt, br, bb, &l, &t, &r, &b);
+    bw = br - bl;
+    mainSize = (word) ClampS(bw / 20, 9, 18);
+    if (tiKeys[key].kind == 0 && mainSize > 12) mainSize = 12;
+    subSize = (word) ClampS(bw / 32, 9, 12);
+    /* Zweitbeschriftungen ueber der Taste */
+    if (tiKeys[key].second[0]) {
+        FontLbl(subSize, TRUE);
+        GText(CL_SECOND);
+        DrawStr(l, t - subSize - 1, tiKeys[key].second);
+    }
+    if (tiKeys[key].alpha[0] && tiKeys[key].alpha[0] != ' ') {
+        FontLbl(subSize, TRUE);
+        /* Passt beides nicht nebeneinander (z. B. STAT PLOT
+         * und F1), gewinnt die 2nd-Beschriftung. */
+        if (!tiKeys[key].second[0]
+            || (sword) GrTextWidth(curGs, tiKeys[key].second,
+                                   slen(tiKeys[key].second))
+               + (sword) GrTextWidth(curGs, tiKeys[key].alpha,
+                                     slen(tiKeys[key].alpha))
+               <= r - l + 6) {
+            GText(CL_ALPHA);
+            DrawStrR(r, t - subSize - 1, tiKeys[key].alpha);
+        }
+    }
+    /* Tastenkoerper */
+    switch (tiKeys[key].kind) {
+    case 0: fill = CL_KEYGRF; txt = CL_TXTD; break;
+    case 2: fill = CL_KEYNUM; txt = CL_TXTD; break;
+    case 3: fill = CL_KEY2ND; txt = CL_TXTW; break;
+    case 4: fill = CL_KEYALP; txt = CL_TXTW; break;
+    case 6: fill = CL_KEYENT; txt = CL_TXTW; break;
+    default: fill = CL_KEYFUN; txt = CL_TXTW; break;
+    }
+    if (key == sPressed) {
+        fill = CL_PRESS;
+        txt = CL_TXTD;
+        t += 1;
+    }
+    if ((key == K_2ND && sMod2nd) || (key == K_ALPHA && (sModAlpha || sAlphaLock))) {
+        GArea(CL_PRESS);
+        GrFillRoundRect(curGs, l - 2, t - 2, r + 2, b + 2, 5);
+    }
+    GArea(fill);
+    GrFillRoundRect(curGs, l, t, r, b, 4);
+    GLine(CL_BODY);
+    GrDrawRoundRect(curGs, l, t, r, b, 4);
+    /* Hauptbeschriftung */
+    if (tiKeys[key].kind == 5) {
+        /* Pfeil als Dreieck zeichnen */
+        sword cx = (l + r) / 2, cy = (t + b) / 2;
+        sword s = ClampS((r - l) / 4, 3, 9);
+        Point pts[3];
+        if (key == K_UP) {
+            pts[0].P_x = cx; pts[0].P_y = cy - s;
+            pts[1].P_x = cx - s; pts[1].P_y = cy + s;
+            pts[2].P_x = cx + s; pts[2].P_y = cy + s;
+        } else if (key == K_DOWN) {
+            pts[0].P_x = cx; pts[0].P_y = cy + s;
+            pts[1].P_x = cx - s; pts[1].P_y = cy - s;
+            pts[2].P_x = cx + s; pts[2].P_y = cy - s;
+        } else if (key == K_LEFT) {
+            pts[0].P_x = cx - s; pts[0].P_y = cy;
+            pts[1].P_x = cx + s; pts[1].P_y = cy - s;
+            pts[2].P_x = cx + s; pts[2].P_y = cy + s;
+        } else {
+            pts[0].P_x = cx + s; pts[0].P_y = cy;
+            pts[1].P_x = cx - s; pts[1].P_y = cy - s;
+            pts[2].P_x = cx - s; pts[2].P_y = cy + s;
+        }
+        GArea(txt);
+        GrFillPolygon(curGs, ODD_EVEN, pts, 3);
+        return;
+    }
+    if (tiKeys[key].kind == 2)
+        FontNum(mainSize, TRUE);
+    else
+        FontText(mainSize, TRUE);
+    GText(txt);
+    /* Lange Namen (WINDOW, ENTER) schrittweise kleiner,
+     * bis sie auf die Taste passen. */
+    while (mainSize > 9
+           && (sword) GrTextWidth(curGs, tiKeys[key].main,
+                                  slen(tiKeys[key].main)) > r - l - 2) {
+        mainSize--;
+        if (tiKeys[key].kind == 2) FontNum(mainSize, TRUE);
+        else FontText(mainSize, TRUE);
+        GText(txt);
+    }
+    DrawStrC((l + r) / 2, t + (b - t - (sword) mainSize) / 2,
+             tiKeys[key].main);
+}
+
+/* Verlaufstafel links (nur bei breitem Fenster). Wird nach
+ * ENTER allein in den Cache gemalt und geblittert; der
+ * Hintergrund wird vorher gefuellt, damit alte Eintraege
+ * und die runden Ecken sauber verschwinden. */
+static void
+PaintHistPanel(sword bl)
+{
+    sword pw;
+    int i;
+    if (bl > 170) {
+        pw = bl - 16;
+        GArea(CL_BACK);
+        GrFillRect(curGs, 8, 8, 8 + pw, H - 8);
+        GArea(CL_PANEL);
+        GrFillRoundRect(curGs, 8, 8, 8 + pw, H - 8, 6);
+        FontTitle(14, TRUE);
+        GText(CL_PANELTX);
+        DrawStr(16, 14, "Verlauf");
+        /* Zeilenabstand aus der Integer-Obergrenze (1.5):
+         * Ausdruck (Berkeley) und Ergebnis (Bison fett)
+         * duerfen sich auch auf Systemen mit groesserer
+         * Bison-Schrift nicht ueberlappen oder abschneiden,
+         * aber gemessen wird nichts mehr (GrFontMetrics
+         * aus 1.4 stoerte die Rechnung, siehe oben). */
+        {
+            sword textH = TiFontBoxBound(10);
+            sword numH = TiFontBoxBound(10);
+            sword rowH = (sword) (textH + numH + 6);
+            sword top = (sword) (20 + TiFontBoxBound(14));
+            FontText(10, FALSE);
+            for (i = 0; i < sHistN && i < 10; i++) {
+                int idx = sHistN - 1 - i;
+                char buf[EXPRMAX];
+                sword y = (sword) (top + i * rowH);
+                if (y + rowH > H - 12) break;
+                FitText(sHistExpr[idx], pw - 16, buf, EXPRMAX);
+                DrawStr(16, y, buf);
+                FontNum(10, TRUE);
+                FitText(sHistRes[idx], pw - 16, buf, EXPRMAX);
+                DrawStrR(8 + pw - 8, (sword) (y + textH + 2), buf);
+                FontText(10, FALSE);
+            }
+            if (sHistN == 0)
+                DrawStr(16, top, "Noch keine Rechnung");
+        }
+    }
+}
+
+/* Hilfetafel rechts: aendert sich nie, steht nur im Cache. */
+static void
+PaintHelpPanel(sword br)
+{
+    sword pw;
+    int i;
+    if (W - br > 170) {
+        static const char *help[12] = {
+            "Hilfe", "Y= Funktionen", "WINDOW Fenster",
+            "ZOOM Vergroessern", "TRACE Kurve abfahren",
+            "GRAPH zeichnen", "2nd+GRAPH Tabelle",
+            "MATH Funktionen", "STAT Statistik",
+            "F1-F5 Graph-Reihe", "F11 Vollbild",
+            "Strg+Z Undo"
+        };
+        pw = W - br - 16;
+        GArea(CL_PANEL);
+        GrFillRoundRect(curGs, br + 8, 8, br + 8 + pw, H - 8, 6);
+        FontTitle(14, TRUE);
+        GText(CL_PANELTX);
+        DrawStr(br + 16, 14, help[0]);
+        /* Zeilenabstand aus der Integer-Obergrenze (1.5). */
+        {
+            sword lineH = (sword) (TiFontBoxBound(10) + 4);
+            sword top = (sword) (20 + TiFontBoxBound(14));
+            FontText(10, FALSE);
+            for (i = 1; i < 12; i++) {
+                sword y = (sword) (top + (i - 1) * lineH);
+                if (y + lineH > H - 12) break;
+                DrawStr(br + 16, y, help[i]);
+            }
+        }
+    }
+}
+
+/* Nur das Display malen (Rahmen, helle Flaeche, Inhalt je
+ * nach Bildschirm, auf die Displayflaeche beschnitten).
+ * Das ist der groesste Ausschnitt, der bei einer Eingabe
+ * noch vorkommt (Menue, Y=, GRAPH, ENTER) - Gehaeuse,
+ * Tasten und Tafeln bleiben im Cache stehen. Setzt die
+ * lcd*-Geometrie fuer Eingabezeile/Status/Ueberlagerung. */
+static void
+PaintLcd(sword bl, sword bt, sword br, sword bb)
+{
+    ClampState();
+    LcdRect(bl, bt, br, bb, &lcdL, &lcdT, &lcdR, &lcdB);
+    lcdT += 12;
+    GArea(CL_LCDBEZ);
+    GrFillRoundRect(curGs, lcdL - 4, lcdT - 4, lcdR + 4, lcdB + 4, 4);
+    GArea(sOff ? CL_BODY : CL_LCD);
+    GrFillRect(curGs, lcdL, lcdT, lcdR, lcdB);
+    SetupLcdFont();
+    /* Graphen-Basis im Cache ist ab jetzt aktuell, wenn der
+     * Graph ohne Fehler/aus sichtbar ist. */
+    sGraphClean = (sScreen == SCR_GRAPH && !sErrShow && !sOff);
+    if (sOff) return;
+    GrSaveState(curGs);
+    GrSetClipRect(curGs, PCT_INTERSECTION, lcdL, lcdT, lcdR, lcdB);
+    if (sErrShow) {
+        PaintError();
+    } else {
+        switch (sScreen) {
+        case SCR_HOME: PaintHome(); break;
+        case SCR_MENU: PaintMenu(); break;
+        case SCR_YEDIT: PaintFields("Y= EDITOR"); break;
+        case SCR_WINDOW: PaintFields("WINDOW"); break;
+        case SCR_TBLSET: PaintFields("TABLE SETUP"); break;
+        case SCR_FINANCE: PaintFields("FINANZ (TVM)"); break;
+        case SCR_PRGMEDIT: PaintFields(tiProgName[sProgSel]); break;
+        case SCR_GRAPH: PaintGraph(); break;
+        case SCR_TABLE: PaintTable(); break;
+        case SCR_MODE: PaintMode(); break;
+        case SCR_LISTEDIT: PaintListEdit(); break;
+        case SCR_MATEDIT: PaintMatEdit(); break;
+        case SCR_CATALOG: PaintCatalog(); break;
+        case SCR_FORMAT: PaintMenu(); break;
+        case SCR_UNIT: PaintUnit(); break;
+        case SCR_ELEM: PaintFields("ELEMENT (1-118)"); break;
+        case SCR_PRGM: PaintPrgm(); break;
+        case SCR_PRGMOUT: PaintPrgmOut(); break;
+        case SCR_PLOTSET: PaintPlotSet(); break;
+        case SCR_INFO: PaintInfo(); break;
+        default: PaintHome(); break;
+        }
+    }
+    GrRestoreState(curGs);
+    PaintStateReset();
+}
+
+/* Gesamte Szene malen: Hintergrund, Tafeln, Gehaeuse mit
+ * Schriftzug, Display je nach Bildschirm, alle 50 Tasten.
+ * Nur noch bei Start, Groessenaenderung und Farbwechsel -
+ * nie mehr bei einer Eingabe (das war der Schwarz-Fehler
+ * in 1.0). */
+static void
+PaintAll(void)
+{
+    sword bl, bt, br, bb;
+    int i;
+    GArea(CL_BACK);
+    GrFillRect(curGs, 0, 0, W, H);
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    PaintHistPanel(bl);
+    PaintHelpPanel(br);
+    /* Gehaeuse */
+    GArea(CL_BODY);
+    GrFillRoundRect(curGs, bl, bt, br, bb, 12);
+    GLine(CL_BODYHI);
+    GrDrawRoundRect(curGs, bl, bt, br, bb, 12);
+    GrDrawRoundRect(curGs, bl + 2, bt + 2, br - 2, bb - 2, 10);
+    /* Schriftzug ueber dem Display (University) */
+    FontTitle((word) ClampS((br - bl) / 16, 10, 18), TRUE);
+    GText(CL_TXTW);
+    DrawStr(bl + (br - bl) * 7 / 100, bt + 2, "Ti84");
+    FontLbl(9, FALSE);
+    GText(CL_SECOND);
+    DrawStrR(br - (br - bl) * 7 / 100, bt + 4, "GRAPHING CALCULATOR");
+    PaintLcd(bl, bt, br, bb);
+    /* Tastatur */
+    for (i = 0; i < NKEYS; i++)
+        PaintKey(i, bl, bt, br, bb);
+}
+
+/* ---------- Bild-Cache und Teil-Aktualisierung (1.1) ----------
+ * So wird ab 1.1 gezeichnet (Muster GeoDrum 1.1):
+ * 1. Die ruhende Szene steht einmal in der HugeBitmap, dem
+ *    Cache, und bleibt dort. Neu gemalt wird sie nur bei
+ *    Start, Fenstergroesse oder Farbwechsel.
+ * 2. Eine Eingabe malt nur den geaenderten Ausschnitt in
+ *    den Cache (Eingabezeile, Display, Verlaufstafel, eine
+ *    Taste) und blittert nur diesen Ausschnitt mit Clip-
+ *    Rechteck auf den Bildschirm. Welcher Ausschnitt noetig
+ *    ist, entscheidet TiDirtyFlags (tlogic.goh) aus dem
+ *    Vergleich Cache-Zustand gegen jetzt.
+ * 3. TRACE-Fadenkreuz und Graphen-Fusszeile sind eine
+ *    Ueberlagerung auf dem Bildschirm; die alte Position
+ *    wird aus dem Cache wiederhergestellt, keine Kurve
+ *    wird neu ausgewertet.
+ * In 1.0 verwarf RedrawFull bei jeder Eingabe den Cache,
+ * malte Gehaeuse, 50 Tasten und Tafeln neu und blitterte
+ * das volle Fenster - auf Johannes' Hardware erst schwarz,
+ * dann langsamer Neuaufbau. Das gibt es nicht mehr: Kein
+ * Pfad einer Eingabe loescht oder blittert die ganze
+ * Flaeche. Ohne Cache (Speicher zu knapp) wird wie in 1.0
+ * direkt und komplett gezeichnet. */
+
+/* Puffer freigeben: GrDestroyBitmap mit BMD_KILL_DATA
+ * loescht Zeichenkontext und Bitmap-Daten. Handles auf
+ * NullHandle, damit ein zweiter Aufruf nichts doppelt
+ * freigibt (Handle-Lektion KR-09). Der Cache bleibt
+ * zwischen Eingaben bestehen, er wird nie pro Tastendruck
+ * angelegt oder freigegeben. */
+static void
+FreeBuffer(void)
+{
+    if (sBufGs) GrDestroyBitmap(sBufGs, BMD_KILL_DATA);
+    sBufGs = NullHandle;
+    sBufBlock = NullHandle;
+    sBufW = sBufH = 0;
+    sBufValid = FALSE;
+    sBufHasScene = FALSE;
+    sCacheStateValid = 0;
+    sGraphClean = 0;
+    sOvShown = 0;
+}
+
+/* Puffer in aktueller Groesse und Farbtiefe bereitstellen.
+ * Neu angelegt wird er nur bei Groessen-/Farbwechsel. */
+static Boolean
+EnsureBuffer(void)
+{
+    if (sBufBlock && sBufGs && sBufW == W && sBufH == H
+        && sBufRgb == sRgb) return TRUE;
+    FreeBuffer();
+    sBufBlock = GrCreateBitmap(sRgb ? (BMF_24BIT | BMT_COMPLEX) : BMF_4BIT,
+                               W, H, ClipboardGetClipboardFile(), 0,
+                               &sBufGs);
+    if (!sBufBlock || !sBufGs) {
+        FreeBuffer();
+        return FALSE;
+    }
+    sBufW = W; sBufH = H; sBufRgb = sRgb;
+    sBufValid = FALSE;
+    sBufHasScene = FALSE;
+    return TRUE;
+}
+
+/* Sichtbarer Zustand jetzt, fuer TiDirtyFlags. mod kodiert
+ * 2nd/ALPHA/A-Lock/Winkelmodus (Statusanzeige im Display). */
+static TiCacheState
+CurState(void)
+{
+    TiCacheState st;
+    st.screen = sScreen;
+    st.err = sErrShow;
+    st.off = sOff;
+    st.histN = sHistN;
+    st.mod = (sMod2nd ? 1 : 0) | (sModAlpha ? 2 : 0)
+           | (sAlphaLock ? 4 : 0) | (tiDeg ? 8 : 0);
+    st.home = (sScreen == SCR_HOME);
+    st.graph = (sScreen == SCR_GRAPH);
+    return st;
+}
+
+static int
+ModRing(void)
+{
+    return (sMod2nd ? 1 : 0)
+         | ((sModAlpha || sAlphaLock) ? 2 : 0);
+}
+
+/* Cache zeigt jetzt den aktuellen Zustand: merken, damit
+ * die naechste Eingabe nur die Differenz zeichnet. */
+static void
+SnapshotCache(void)
+{
+    sCacheState = CurState();
+    sCacheStateValid = 1;
+    sCachePressed = sPressed;
+    sCacheModRing = ModRing();
+}
+
+/* Einen Ausschnitt des Cache auf den Bildschirm geben:
+ * Clip-Rechteck setzen und die HugeBitmap am Stueck
+ * ausgeben - GEOS blittert dann nur den Ausschnitt, nicht
+ * das ganze Fenster (wie GeoDrum 1.1 BlitRegion). curGs
+ * ist der Bildschirm-Kontext. */
+static void
+BlitRegion(sword l, sword t, sword r, sword b)
+{
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > W) r = W;
+    if (b > H) b = H;
+    if (r <= l || b <= t) return;
+    GrSaveState(curGs);
+    GrSetClipRect(curGs, PCT_INTERSECTION, l, t, r, b);
+    GrDrawHugeBitmap(curGs, 0, 0,
+                     ClipboardGetClipboardFile(), sBufBlock);
+    GrRestoreState(curGs);
+    PaintStateReset();
+}
+
+static void
+BlitRect(const TiRect *rc)
+{
+    BlitRegion(rc->l, rc->t, rc->r, rc->b);
+}
+
+/* Komplett ausgeben: ruhende Szene aus dem Cache am Stueck
+ * (neu gemalt nur, wenn sie ungueltig ist: Start, Resize,
+ * Farbwechsel), Graphen-Ueberlagerung darueber. curGs ist
+ * der Bildschirm-Kontext. Das System beschraenkt den Blit
+ * beim Neuzeichnen auf den freigelegten Ausschnitt. */
+/* Uebergangsbild beim Groessenwechsel (1.8, Johannes:
+ * ca. 3 Sekunden schwarz beim Vollbild-Umschalten): Das
+ * System loescht die neue Fensterflaeche schwarz, bevor
+ * wir zeichnen duerfen. Frueher blieb sie schwarz, bis
+ * die neue Szene im Puffer fertig aufgebaut und
+ * geblittert war. Jetzt kommt zuerst die alte Szene
+ * mittig auf den Hintergrund (ein einziger Blit, kein
+ * Neuzeichnen), dann entsteht die neue Szene im Puffer
+ * und ersetzt das Uebergangsbild am Stueck. curGs ist
+ * der Bildschirm-Kontext. */
+static void
+PaintTransition(void)
+{
+    if (!sBufBlock || !sBufHasScene) return;
+    GArea(CL_BACK);
+    GrFillRect(curGs, 0, 0, W, H);
+    GrDrawHugeBitmap(curGs,
+                     TiTransitionOffset(W, sBufW),
+                     TiTransitionOffset(H, sBufH),
+                     ClipboardGetClipboardFile(), sBufBlock);
+}
+
+static void
+PaintBuffered(void)
+{
+    GStateHandle screenGs = curGs;
+    if (!sBufValid || sBufW != W || sBufH != H
+        || sBufRgb != sRgb) {
+        /* Neue Szene noetig: erst das Uebergangsbild aus
+         * der alten Szene zeigen, dann in Ruhe aufbauen. */
+        PaintTransition();
+    }
+    if (!EnsureBuffer()) {
+        PaintAll();
+        PaintGraphOverlay();
+        return;
+    }
+    if (!sBufValid) {
+        curGs = sBufGs;
+        PaintAll();
+        curGs = screenGs;
+        sBufValid = TRUE;
+        sBufHasScene = TRUE;
+        SnapshotCache();
+    }
+    GrDrawHugeBitmap(screenGs, 0, 0,
+                     ClipboardGetClipboardFile(), sBufBlock);
+    PaintGraphOverlay();
+}
+
+static Boolean
+BeginDirect(void)
+{
+    curGs = @call GTi::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGs) return FALSE;
+    /* Neuer Kontext, auch wenn das Handle wiederverwendet
+     * wird: Schrift-/Farbmerker gelten nicht (1.8). */
+    PaintStateReset();
+    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    return TRUE;
+}
+
+static void
+EndDirect(void)
+{
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Eine Taste in den Cache neu malen: erst Gehaeusefarbe
+ * ueber Koerper und Ring-Luft (alte Druck-/Ringreste weg),
+ * dann die Taste mit Beschriftungen. Die Zweitbeschriftung
+ * wird gleich mitgemalt, sie steht danach wie vorher. */
+static void
+PaintKeyClean(int key, sword bl, sword bt, sword br, sword bb)
+{
+    sword l, t, r, b;
+    KeyRect(key, bl, bt, br, bb, &l, &t, &r, &b);
+    GArea(CL_BODY);
+    GrFillRect(curGs, l - 2, t - 2, r + 2, b + 2);
+    PaintKey(key, bl, bt, br, bb);
+}
+
+/* Nur die Eingabezeile in den Cache malen (Tippen auf dem
+ * Home-Screen): Streifen mit Displayfarbe fuellen, Zeile
+ * mit Cursor darueber, auf den Streifen beschnitten. */
+static void
+PaintEditLineStrip(sword bl, sword bt, sword br, sword bb)
+{
+    LcdRect(bl, bt, br, bb, &lcdL, &lcdT, &lcdR, &lcdB);
+    lcdT += 12;
+    SetupLcdFont();
+    GArea(CL_LCD);
+    /* Streifenoberkante aus dem Kern (TiEditStripTop): Sie
+     * liegt unter der Ergebniszeile, deren Glyphenbox durch
+     * die grosszuegige Zeilenhoehe (1.5) oberhalb endet - das
+     * Fuellen darf die Ergebnisziffer nie mehr anmalen. */
+    GrFillRect(curGs, lcdL, TiEditStripTop(lcdB, lcdLineH),
+               lcdR, lcdB);
+    GrSaveState(curGs);
+    GrSetClipRect(curGs, PCT_INTERSECTION,
+                  lcdL, TiEditStripTop(lcdB, lcdLineH), lcdR, lcdB);
+    PaintHomeEditLine();
+    GrRestoreState(curGs);
+    PaintStateReset();
+}
+
+/* Nach einer Aenderung nur den geaenderten Ausschnitt
+ * aktualisieren - der Normalfall bei jeder Eingabe.
+ * Reihenfolge: Ausschnitte in den Cache malen, dann nur
+ * diese Ausschnitte auf den Bildschirm blittern. Der
+ * Rest des Rechners wird gar nicht angefasst, darum kann
+ * nichts schwarz werden. Ist der Cache (noch) ungueltig
+ * oder gibt es keinen, wird komplett ausgegeben. */
+static void
+RedrawChange(void)
+{
+    TiCacheState now;
+    TiRect rc;
+    sword bl, bt, br, bb;
+    GStateHandle screenGs;
+    int flags, keys[4], nk = 0, i;
+
+    if (!BeginDirect()) return;
+    if (!EnsureBuffer() || !sBufValid || !sCacheStateValid) {
+        PaintBuffered();
+        EndDirect();
+        return;
+    }
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    now = CurState();
+    flags = TiDirtyFlags(&sCacheState, &now, sGraphClean);
+    /* Geaenderte Tasten: Druck-Feedback und 2nd-/ALPHA-Ring */
+    if (sPressed != sCachePressed) {
+        if (sCachePressed >= 0) keys[nk++] = sCachePressed;
+        if (sPressed >= 0) keys[nk++] = sPressed;
+    }
+    if ((flags & TI_DIRTY_KEYS) || ModRing() != sCacheModRing) {
+        if (nk < 4) keys[nk++] = K_2ND;
+        if (nk < 4) keys[nk++] = K_ALPHA;
+    }
+    /* 1. Geaenderte Ausschnitte in den Cache malen */
+    screenGs = curGs;
+    curGs = sBufGs;
+    if (flags & (TI_DIRTY_LCD | TI_DIRTY_STATUS)) {
+        /* Bei STATUS wird das Display im Cache komplett
+         * richtig gemalt, auf den Bildschirm kommt aber
+         * nur die Statuszeile (siehe unten). */
+        PaintLcd(bl, bt, br, bb);
+    } else if (flags & TI_DIRTY_EDITLINE) {
+        PaintEditLineStrip(bl, bt, br, bb);
+    }
+    if (flags & TI_DIRTY_HIST) PaintHistPanel(bl);
+    for (i = 0; i < nk; i++) PaintKeyClean(keys[i], bl, bt, br, bb);
+    curGs = screenGs;
+    /* 2. Nur diese Ausschnitte auf den Bildschirm */
+    if (flags & TI_DIRTY_LCD) {
+        TiLcdDirtyRect(W, H, &rc);
+        BlitRect(&rc);
+        PaintGraphOverlay();
+    } else if (flags & TI_DIRTY_STATUS) {
+        TiStatusRect(W, H, lcdLineH, &rc);
+        BlitRect(&rc);
+    } else if (flags & TI_DIRTY_EDITLINE) {
+        TiEditLineRect(W, H, lcdLineH, &rc);
+        BlitRect(&rc);
+    } else if (flags & TI_DIRTY_TRACE) {
+        /* Alte Kreuz-/Fusszeilen-Position aus dem Cache
+         * wiederherstellen, neue Ueberlagerung darueber.
+         * Keine Kurve wird neu ausgewertet. */
+        if (sOvShown) {
+            BlitRect(&sOvCross);
+            BlitRect(&sOvFooter);
+        }
+        PaintGraphOverlay();
+    }
+    if (flags & TI_DIRTY_HIST) {
+        TiHistRect(W, H, &rc);
+        if (TiRectArea(&rc) > 0) BlitRect(&rc);
+    }
+    for (i = 0; i < nk; i++) {
+        TiKeyDirtyRect(keys[i], W, H, &rc);
+        BlitRect(&rc);
+    }
+    SnapshotCache();
+    EndDirect();
+}
+
+/* Ganze Szene neu aufbauen und ausgeben. Nur fuer Start,
+ * Groessenaenderung und Farbwechsel - nie bei Eingaben. */
+static void
+RedrawScene(void)
+{
+    InvalidateCache();
+    if (BeginDirect()) {
+        PaintBuffered();
+        EndDirect();
+    }
+}
+
+static void
+Fullscreen(void)
+{
+    if (@call GPrimary::MSG_GEN_DISPLAY_GET_MAXIMIZED()) {
+        @call GPrimary::MSG_GEN_DISPLAY_SET_NOT_MAXIMIZED();
+    } else {
+        @call GPrimary::MSG_GEN_DISPLAY_SET_MAXIMIZED();
+    }
+}
+
+/***********************************************************************
+ *              Bedienlogik
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode3")
+
+/* Alle Auswahl-Indizes in ihre Grenzen zwingen (1.2).
+ * Jeder Tastendruck und jedes Zeichnen ruft das zuerst:
+ * Ein Index ausserhalb seiner Tabelle (Feld, Menue, Liste,
+ * Matrix, Programm, TRACE-Funktion) darf nie einen Zugriff
+ * ausserhalb des Feldes geben - das war eine KR-07-Quelle. */
+static void
+ClampState(void)
+{
+    if (sFieldN < 1) sFieldN = 1;
+    if (sFieldN > MAXFIELDS) sFieldN = MAXFIELDS;
+    if (sFieldSel < 0) sFieldSel = 0;
+    if (sFieldSel >= sFieldN) sFieldSel = sFieldN - 1;
+    if (sFieldCur < 0) sFieldCur = 0;
+    if (sFieldCur > slen(sFieldBuf[sFieldSel]))
+        sFieldCur = slen(sFieldBuf[sFieldSel]);
+    if (sEditCur < 0) sEditCur = 0;
+    if (sEditCur > slen(sEdit)) sEditCur = slen(sEdit);
+    if (sCellCur < 0) sCellCur = 0;
+    if (sCellCur > slen(sCellBuf)) sCellCur = slen(sCellBuf);
+    if (sMenuN < 0) sMenuN = 0;
+    if (sMenuN > MAXMENU) sMenuN = MAXMENU;
+    if (sMenuSel < 0) sMenuSel = 0;
+    if (sMenuSel >= sMenuN && sMenuN > 0) sMenuSel = sMenuN - 1;
+    if (sTraceFunc < 0 || sTraceFunc >= NYFUNC) sTraceFunc = 0;
+    if (sListCol < 0) sListCol = 0;
+    if (sListCol >= NLIST) sListCol = NLIST - 1;
+    if (sListRow < 0) sListRow = 0;
+    if (sListRow >= LISTMAX) sListRow = LISTMAX - 1;
+    if (sMatSel < 0 || sMatSel >= NMAT) sMatSel = 0;
+    if (sMatRow < 0) sMatRow = 0;
+    if (sMatRow >= MATMAX) sMatRow = MATMAX - 1;
+    if (sMatCol < 0) sMatCol = 0;
+    if (sMatCol >= MATMAX) sMatCol = MATMAX - 1;
+    if (sProgSel < 0 || sProgSel >= NPROG) sProgSel = 0;
+    if (sCatSel < 0) sCatSel = 0;
+    if (sModeRow < 0 || sModeRow > 7) sModeRow = 0;
+    if (sHistN < 0) sHistN = 0;
+    if (sHistN > 12) sHistN = 12;
+    if (sDrawN < 0) sDrawN = 0;
+    if (sDrawN > NDRAW) sDrawN = NDRAW;
+    if (tiFuncMode < 0 || tiFuncMode > 3) tiFuncMode = 0;
+}
+
+/* Aktueller Editier-Puffer je Bildschirm und sein Cursor. */
+static char *
+EditBuf(void)
+{
+    ClampState();
+    switch (sScreen) {
+    case SCR_HOME: return sEdit;
+    case SCR_LISTEDIT: case SCR_MATEDIT: case SCR_UNIT:
+        return sCellBuf;
+    case SCR_YEDIT: case SCR_WINDOW: case SCR_TBLSET:
+    case SCR_FINANCE: case SCR_PRGMEDIT: case SCR_ELEM:
+        return sFieldBuf[sFieldSel];
+    default: return sEdit;
+    }
+}
+
+static int
+EditMax(void)
+{
+    return (sScreen == SCR_LISTEDIT || sScreen == SCR_MATEDIT
+            || sScreen == SCR_UNIT) ? 32 : EXPRMAX;
+}
+
+static int *
+EditCurPtr(void)
+{
+    ClampState();
+    switch (sScreen) {
+    case SCR_HOME: return &sEditCur;
+    case SCR_LISTEDIT: case SCR_MATEDIT: case SCR_UNIT:
+        return &sCellCur;
+    case SCR_YEDIT: case SCR_WINDOW: case SCR_TBLSET:
+    case SCR_FINANCE: case SCR_PRGMEDIT: case SCR_ELEM:
+        return &sFieldCur;
+    default: return &sEditCur;
+    }
+}
+
+static void
+PushUndo(void)
+{
+    int i;
+    if (sScreen != SCR_HOME) return;
+    if (sUndoN >= 8) {
+        for (i = 0; i < 7; i++) scopy(sUndo[i], sUndo[i + 1], EXPRMAX);
+        sUndoN = 7;
+    }
+    scopy(sUndo[sUndoN++], sEdit, EXPRMAX);
+    sRedoN = 0;
+}
+
+/* Text an der Cursorposition einfuegen (INS-Modus ueberschreibt). */
+static void
+InsertText(const char *txt)
+{
+    char *buf;
+    int *cur;
+    int max, n, t, i;
+    /* Bildschirme ohne Eingabefeld nehmen keinen Text an,
+     * auch nicht von der Computer-Tastatur (1.2). */
+    if (sScreen == SCR_MENU || sScreen == SCR_MODE
+        || sScreen == SCR_TABLE || sScreen == SCR_INFO
+        || sScreen == SCR_PRGM || sScreen == SCR_PRGMOUT
+        || sScreen == SCR_PLOTSET
+        || (sScreen == SCR_GRAPH && !sCalcPrompt)) {
+        RedrawChange();
+        return;
+    }
+    buf = EditBuf();
+    cur = EditCurPtr();
+    max = EditMax();
+    n = slen(buf); t = slen(txt);
+    if (!txt) return;
+    if (*cur < 0) *cur = 0;
+    if (*cur > n) *cur = n;
+    PushUndo();
+    if (sInsMode && *cur < n) {
+        for (i = 0; i < t && *cur + i < max - 1; i++)
+            buf[*cur + i] = txt[i];
+        if (*cur + t > n) buf[*cur + t] = 0;
+        *cur += t;
+        return;
+    }
+    if (n + t >= max) t = max - 1 - n;
+    if (t <= 0) return;
+    for (i = n; i >= *cur; i--) buf[i + t] = buf[i];
+    for (i = 0; i < t; i++) buf[*cur + i] = txt[i];
+    *cur += t;
+}
+
+static void
+DeleteAtCursor(int backspace)
+{
+    char *buf = EditBuf();
+    int *cur = EditCurPtr();
+    int n = slen(buf), i, pos;
+    if (*cur < 0) *cur = 0;
+    if (*cur > n) *cur = n;
+    PushUndo();
+    if (backspace) {
+        if (*cur <= 0) return;
+        pos = *cur - 1;
+        for (i = pos; i < n; i++) buf[i] = buf[i + 1];
+        (*cur)--;
+    } else {
+        if (*cur >= n) return;
+        for (i = *cur; i < n; i++) buf[i] = buf[i + 1];
+    }
+}
+
+/* Feld-Editor fuellen: Beschriftungen und Anfangstexte. */
+static void
+SetField(int idx, const char *lbl, const char *val)
+{
+    scopy(sFieldLbl[idx], lbl, 24);
+    scopy(sFieldBuf[idx], val, EXPRMAX);
+}
+
+static void
+SetFieldNum(int idx, const char *lbl, double v)
+{
+    char buf[40];
+    int saveFix = tiFix;
+    tiFix = -1;
+    FmtNum(v, buf);
+    tiFix = saveFix;
+    SetField(idx, lbl, buf);
+}
+
+/* Bildschirm wechseln und seine Felder vorbereiten. */
+static void
+GoScreen(int scr)
+{
+    int i;
+    sPrevScreen = sScreen;
+    sScreen = scr;
+    sGraphMsg[0] = 0;
+    switch (scr) {
+    case SCR_YEDIT:
+        if (tiFuncMode == 1) {
+            sFieldN = 6;
+            for (i = 0; i < 3; i++) {
+                char lbl[24];
+                lbl[0] = 0;
+                sappend(lbl, "X", 24);
+                appendLong(lbl, i + 1, 24);
+                sappend(lbl, "T=", 24);
+                SetField(2 * i, lbl, tiPar[i][0]);
+                lbl[0] = 0;
+                sappend(lbl, "Y", 24);
+                appendLong(lbl, i + 1, 24);
+                sappend(lbl, "T=", 24);
+                SetField(2 * i + 1, lbl, tiPar[i][1]);
+            }
+        } else if (tiFuncMode == 2) {
+            sFieldN = 3;
+            for (i = 0; i < 3; i++) {
+                char lbl[24];
+                lbl[0] = 0;
+                sappend(lbl, "r", 24);
+                appendLong(lbl, i + 1, 24);
+                sappend(lbl, "=", 24);
+                SetField(i, lbl, tiPol[i]);
+            }
+        } else if (tiFuncMode == 3) {
+            sFieldN = 2;
+            SetField(0, "u(n)=", tiSeqF[0]);
+            SetField(1, "v(n)=", tiSeqF[1]);
+        } else {
+            sFieldN = NYFUNC;
+            for (i = 0; i < NYFUNC; i++) {
+                char lbl[24];
+                lbl[0] = 0;
+                sappend(lbl, tiYOn[i] ? "Y" : "Y", 24);
+                appendLong(lbl, i == 9 ? 0 : i + 1, 24);
+                sappend(lbl, tiYOn[i] ? "=" : "/=", 24);
+                SetField(i, lbl, tiY[i]);
+            }
+        }
+        sFieldSel = 0;
+        sFieldCur = slen(sFieldBuf[0]);
+        break;
+    case SCR_WINDOW:
+        sFieldN = 7;
+        SetFieldNum(0, "Xmin=", tiXmin);
+        SetFieldNum(1, "Xmax=", tiXmax);
+        SetFieldNum(2, "Xscl=", tiXscl);
+        SetFieldNum(3, "Ymin=", tiYmin);
+        SetFieldNum(4, "Ymax=", tiYmax);
+        SetFieldNum(5, "Yscl=", tiYscl);
+        SetFieldNum(6, "Xres=", 1);
+        sFieldSel = 0;
+        sFieldCur = slen(sFieldBuf[0]);
+        break;
+    case SCR_TBLSET:
+        sFieldN = 3;
+        SetFieldNum(0, "TblStart=", tiTblStart);
+        SetFieldNum(1, "DeltaTbl=", tiTblDelta);
+        SetField(2, "Indpnt:", tiTblAsk ? "Ask" : "Auto");
+        sFieldSel = 0;
+        sFieldCur = slen(sFieldBuf[0]);
+        break;
+    case SCR_FINANCE: {
+        static const char *lbl[5] = { "N=", "I%=", "PV=", "PMT=", "FV=" };
+        sFieldN = 5;
+        for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvm[i]);
+        sFieldSel = 0;
+        sFieldCur = slen(sFieldBuf[0]);
+        break;
+    }
+    case SCR_PRGMEDIT:
+        sFieldN = PROGLINES;
+        for (i = 0; i < PROGLINES; i++) {
+            char lbl[24];
+            lbl[0] = 0;
+            appendLong(lbl, i + 1, 24);
+            sappend(lbl, ":", 24);
+            SetField(i, lbl, tiProg[sProgSel][i]);
+        }
+        sFieldSel = 0;
+        sFieldCur = slen(sFieldBuf[0]);
+        break;
+    case SCR_ELEM:
+        sFieldN = 1;
+        SetField(0, "Nummer=", "26");
+        sFieldSel = 0;
+        sFieldCur = 2;
+        break;
+    case SCR_LISTEDIT:
+        sCellBuf[0] = 0;
+        sCellCur = 0;
+        break;
+    case SCR_MATEDIT:
+        sCellBuf[0] = 0;
+        sCellCur = 0;
+        break;
+    case SCR_UNIT:
+        scopy(sCellBuf, "1", 32);
+        sCellCur = 1;
+        sUnitRow = 0;
+        break;
+    case SCR_PLOTSET:
+        sUnitRow = 0;
+        break;
+    case SCR_CATALOG:
+        sCatSel = 0;
+        sCatScroll = 0;
+        sCatFilter[0] = 0;
+        break;
+    case SCR_GRAPH:
+        sTrace = 0;
+        break;
+    default:
+        break;
+    }
+    RedrawChange();
+}
+
+/* Felder in den Zustand zurueckschreiben. 0 bei Fehler. */
+static int
+CommitFields(void)
+{
+    int i;
+    Val v;
+    switch (sScreen) {
+    case SCR_YEDIT:
+        if (tiFuncMode == 1) {
+            for (i = 0; i < 3; i++) {
+                scopy(tiPar[i][0], sFieldBuf[2 * i], EXPRMAX);
+                scopy(tiPar[i][1], sFieldBuf[2 * i + 1], EXPRMAX);
+            }
+        } else if (tiFuncMode == 2) {
+            for (i = 0; i < 3; i++)
+                scopy(tiPol[i], sFieldBuf[i], EXPRMAX);
+        } else if (tiFuncMode == 3) {
+            scopy(tiSeqF[0], sFieldBuf[0], EXPRMAX);
+            scopy(tiSeqF[1], sFieldBuf[1], EXPRMAX);
+        } else {
+            for (i = 0; i < NYFUNC; i++)
+                scopy(tiY[i], sFieldBuf[i], EXPRMAX);
+        }
+        return 1;
+    case SCR_WINDOW: {
+        double vals[7];
+        for (i = 0; i < 7; i++) {
+            if (EvalExpr(sFieldBuf[i], 0, 0, &v)) return 0;
+            vals[i] = ValReal(&v);
+            if (calcErr) return 0;
+        }
+        if (!TiWindowValid(vals[0], vals[1], vals[2],
+                           vals[3], vals[4], vals[5])) {
+            calcErr = ERR_DOMAIN;
+            return 0;
+        }
+        tiXmin = vals[0]; tiXmax = vals[1]; tiXscl = vals[2];
+        tiYmin = vals[3]; tiYmax = vals[4]; tiYscl = vals[5];
+        return 1;
+    }
+    case SCR_TBLSET:
+        if (EvalExpr(sFieldBuf[0], 0, 0, &v)) return 0;
+        tiTblStart = ValReal(&v);
+        if (EvalExpr(sFieldBuf[1], 0, 0, &v)) return 0;
+        tiTblDelta = ValReal(&v);
+        if (!dfinite(tiTblStart) || !dfinite(tiTblDelta)
+            || tiTblDelta == 0) {
+            calcErr = ERR_DOMAIN;
+            return 0;
+        }
+        tiTblAsk = sFieldBuf[2][0] == 'A' && sFieldBuf[2][1] == 's';
+        return calcErr == ERR_NONE;
+    case SCR_FINANCE:
+        for (i = 0; i < 5; i++) {
+            if (EvalExpr(sFieldBuf[i], 0, 0, &v)) return 0;
+            tiTvm[i] = ValReal(&v);
+            if (calcErr || !dfinite(tiTvm[i])) {
+                calcErr = ERR_DOMAIN;
+                return 0;
+            }
+        }
+        return 1;
+    case SCR_PRGMEDIT:
+        for (i = 0; i < PROGLINES; i++)
+            scopy(tiProg[sProgSel][i], sFieldBuf[i], 64);
+        return 1;
+    default:
+        return 1;
+    }
+}
+
+/* Info-Bildschirm mit bis zu vier Zeilen zeigen. */
+static void
+ShowInfo(const char *title, const char *l1, const char *l2,
+         const char *l3, const char *l4)
+{
+    sInfoN = 1;
+    scopy(sInfoLines[0], title, 64);
+    if (l1) scopy(sInfoLines[sInfoN++], l1, 64);
+    if (l2) scopy(sInfoLines[sInfoN++], l2, 64);
+    if (l3) scopy(sInfoLines[sInfoN++], l3, 64);
+    if (l4) scopy(sInfoLines[sInfoN++], l4, 64);
+    sPrevScreen = sScreen;
+    sScreen = SCR_INFO;
+    RedrawChange();
+}
+
+/* Wie ShowInfo, aber fuenf Zeilen - fuer die Diagnose im
+ * About (1.7), die auf einen Screenshot passen muss. */
+static void
+ShowInfo5(const char *title, const char *l1, const char *l2,
+          const char *l3, const char *l4, const char *l5)
+{
+    sInfoN = 1;
+    scopy(sInfoLines[0], title, 64);
+    scopy(sInfoLines[sInfoN++], l1, 64);
+    scopy(sInfoLines[sInfoN++], l2, 64);
+    scopy(sInfoLines[sInfoN++], l3, 64);
+    scopy(sInfoLines[sInfoN++], l4, 64);
+    scopy(sInfoLines[sInfoN++], l5, 64);
+    sPrevScreen = sScreen;
+    sScreen = SCR_INFO;
+    RedrawChange();
+}
+
+/* Home-Ausdruck auswerten, Verlauf und Fehler behandeln. */
+static void
+EvalHome(void)
+{
+    char out[80];
+    int r, i;
+    EnsureFloat();
+    if (sEdit[0] == 0) {
+        /* Leeres ENTER wiederholt die letzte Eingabe. Gibt
+         * es keine, steht der Hinweis im Display; ENTER
+         * bleibt nicht still wirkungslos, sondern zeigt
+         * den Home-Screen mit Cursor (1.2). */
+        if (sLastExpr[0]) {
+            scopy(sEdit, sLastExpr, EXPRMAX);
+            sEditCur = slen(sEdit);
+        } else if (sHistN > 0) {
+            scopy(sEdit, sHistExpr[sHistN - 1], EXPRMAX);
+            sEditCur = slen(sEdit);
+        }
+        RedrawChange();
+        return;
+    }
+    scopy(sLastExpr, sEdit, EXPRMAX);
+    r = EvalStatement(sEdit, out, 80);
+    if (r < 0) {
+        scopy(sErrExpr, sEdit, EXPRMAX);
+        sErrShow = 1; sErrCode = calcErr;
+        sErrSel = 0;
+        RedrawChange();
+        return;
+    }
+    if (r == 2) {
+        /* Matrix-Ergebnis als Textzeilen in den Verlauf */
+        int row, col;
+        out[0] = 0;
+        for (row = 0; row < tiResMatR && row < 3; row++) {
+            if (row) sappend(out, " / ", 80);
+            sappend(out, "[", 80);
+            for (col = 0; col < tiResMatC; col++) {
+                char t[40];
+                if (col) sappend(out, " ", 80);
+                FmtNum(tiResMat[row][col], t);
+                sappend(out, t, 80);
+            }
+            sappend(out, "]", 80);
+        }
+        if (tiResMatR > 3) sappend(out, " ...", 80);
+    }
+    if (sHistN >= 12) {
+        for (i = 0; i < 11; i++) {
+            scopy(sHistExpr[i], sHistExpr[i + 1], EXPRMAX);
+            scopy(sHistRes[i], sHistRes[i + 1], 80);
+        }
+        sHistN = 11;
+    }
+    scopy(sHistExpr[sHistN], sEdit, EXPRMAX);
+    scopy(sHistRes[sHistN], out, 80);
+    sHistN++;
+    sEdit[0] = 0;
+    sEditCur = 0;
+    sUndoN = 0; sRedoN = 0;
+    RedrawChange();
+}
+
+#pragma code_seg("DrawCode4")
+
+/* ---------- Menues ---------- */
+
+static void
+MenuAdd(const char *lbl, int kind, int param, const char *txt)
+{
+    if (sMenuN >= MAXMENU) return;
+    scopy(sMenuLbl[sMenuN], lbl, 36);
+    sMenuKind[sMenuN] = (byte) kind;
+    sMenuParam[sMenuN] = (word) param;
+    scopy(sMenuTxt[sMenuN], txt ? txt : "", 36);
+    sMenuN++;
+}
+
+static void
+OpenMenu(int menuId)
+{
+    sMenuId = menuId;
+    sMenuN = 0;
+    sMenuSel = 0;
+    sMenuScroll = 0;
+    if (sScreen != SCR_MENU) sMenuReturn = sScreen;
+    switch (menuId) {
+    case MENU_MATH:
+        scopy(sMenuTitle, "MATH", 32);
+        MenuAdd(">Frac", MI_INSERT, 0, ">Frac");
+        MenuAdd(">Dec", MI_INSERT, 0, ">Dec");
+        MenuAdd("^3", MI_INSERT, 0, "^3");
+        MenuAdd("cbrt(", MI_INSERT, 0, "cbrt(");
+        MenuAdd("xRoot: ^(1/", MI_INSERT, 0, "^(1/");
+        MenuAdd("fMin(", MI_INSERT, 0, "fMin(");
+        MenuAdd("fMax(", MI_INSERT, 0, "fMax(");
+        MenuAdd("nDeriv(", MI_INSERT, 0, "nDeriv(");
+        MenuAdd("fnInt(", MI_INSERT, 0, "fnInt(");
+        MenuAdd("solve(", MI_INSERT, 0, "solve(");
+        MenuAdd("logBASE(", MI_INSERT, 0, "logBASE(");
+        MenuAdd("NUM > ", MI_MENU, MENU_MATH_NUM, 0);
+        MenuAdd("CPX > ", MI_MENU, MENU_MATH_CPX, 0);
+        MenuAdd("PRB > ", MI_MENU, MENU_MATH_PRB, 0);
+        break;
+    case MENU_MATH_NUM:
+        scopy(sMenuTitle, "MATH NUM", 32);
+        MenuAdd("abs(", MI_INSERT, 0, "abs(");
+        MenuAdd("round(", MI_INSERT, 0, "round(");
+        MenuAdd("iPart(", MI_INSERT, 0, "iPart(");
+        MenuAdd("fPart(", MI_INSERT, 0, "fPart(");
+        MenuAdd("int(", MI_INSERT, 0, "int(");
+        MenuAdd("min(", MI_INSERT, 0, "min(");
+        MenuAdd("max(", MI_INSERT, 0, "max(");
+        MenuAdd("lcm(", MI_INSERT, 0, "lcm(");
+        MenuAdd("gcd(", MI_INSERT, 0, "gcd(");
+        break;
+    case MENU_MATH_CPX:
+        scopy(sMenuTitle, "MATH CPX", 32);
+        MenuAdd("conj(", MI_INSERT, 0, "conj(");
+        MenuAdd("real(", MI_INSERT, 0, "real(");
+        MenuAdd("imag(", MI_INSERT, 0, "imag(");
+        MenuAdd("angle(", MI_INSERT, 0, "angle(");
+        MenuAdd("abs(", MI_INSERT, 0, "abs(");
+        MenuAdd(">Rect", MI_INSERT, 0, ">Rect");
+        MenuAdd(">Polar", MI_INSERT, 0, ">Polar");
+        break;
+    case MENU_MATH_PRB:
+        scopy(sMenuTitle, "MATH PRB", 32);
+        MenuAdd("rand", MI_INSERT, 0, "rand");
+        MenuAdd("nPr", MI_INSERT, 0, "nPr");
+        MenuAdd("nCr", MI_INSERT, 0, "nCr");
+        MenuAdd("! (Fakultaet)", MI_INSERT, 0, "!");
+        MenuAdd("randInt(", MI_INSERT, 0, "randInt(");
+        MenuAdd("randNorm(", MI_INSERT, 0, "randNorm(");
+        MenuAdd("randBin(", MI_INSERT, 0, "randBin(");
+        break;
+    case MENU_TEST:
+        scopy(sMenuTitle, "TEST", 32);
+        MenuAdd("=", MI_INSERT, 0, "=");
+        MenuAdd("!=", MI_INSERT, 0, "!=");
+        MenuAdd(">", MI_INSERT, 0, ">");
+        MenuAdd(">=", MI_INSERT, 0, ">=");
+        MenuAdd("<", MI_INSERT, 0, "<");
+        MenuAdd("<=", MI_INSERT, 0, "<=");
+        MenuAdd("and", MI_INSERT, 0, " and ");
+        MenuAdd("or", MI_INSERT, 0, " or ");
+        MenuAdd("xor", MI_INSERT, 0, " xor ");
+        MenuAdd("not(", MI_INSERT, 0, "not(");
+        break;
+    case MENU_ANGLE:
+        scopy(sMenuTitle, "ANGLE", 32);
+        MenuAdd("Grad: *(pi/180)", MI_INSERT, 0, "*(pi/180)");
+        MenuAdd(">DMS", MI_INSERT, 0, ">DMS");
+        MenuAdd("R>Pr(", MI_INSERT, 0, "R>Pr(");
+        MenuAdd("R>Ptheta(", MI_INSERT, 0, "R>Ptheta(");
+        MenuAdd("P>Rx(", MI_INSERT, 0, "P>Rx(");
+        MenuAdd("P>Ry(", MI_INSERT, 0, "P>Ry(");
+        MenuAdd("sinh(", MI_INSERT, 0, "sinh(");
+        MenuAdd("cosh(", MI_INSERT, 0, "cosh(");
+        MenuAdd("tanh(", MI_INSERT, 0, "tanh(");
+        MenuAdd("asinh(", MI_INSERT, 0, "asinh(");
+        MenuAdd("acosh(", MI_INSERT, 0, "acosh(");
+        MenuAdd("atanh(", MI_INSERT, 0, "atanh(");
+        break;
+    case MENU_DRAW:
+        scopy(sMenuTitle, "DRAW", 32);
+        MenuAdd("ClrDraw", MI_ACTION, ACT_DRAW_CLEAR, 0);
+        MenuAdd("Line(0,0,1,1)", MI_ACTION, ACT_DRAW_LINE, 0);
+        MenuAdd("Horizontal 0", MI_ACTION, ACT_DRAW_HORZ, 0);
+        MenuAdd("Vertical 0", MI_ACTION, ACT_DRAW_VERT, 0);
+        MenuAdd("Tangent Y1,0", MI_ACTION, ACT_DRAW_TANGENT, 0);
+        MenuAdd("Circle(0,0,5)", MI_ACTION, ACT_DRAW_CIRCLE, 0);
+        MenuAdd("Shade Y1,Y2", MI_ACTION, ACT_DRAW_SHADE, 0);
+        MenuAdd("Text Ti84", MI_ACTION, ACT_DRAW_TEXT, 0);
+        break;
+    case MENU_DISTR:
+        scopy(sMenuTitle, "DISTR", 32);
+        MenuAdd("normalpdf(", MI_INSERT, 0, "normalpdf(");
+        MenuAdd("normalcdf(", MI_INSERT, 0, "normalcdf(");
+        MenuAdd("invNorm(", MI_INSERT, 0, "invNorm(");
+        MenuAdd("tpdf(", MI_INSERT, 0, "tpdf(");
+        MenuAdd("tcdf(", MI_INSERT, 0, "tcdf(");
+        MenuAdd("chi2pdf(", MI_INSERT, 0, "chi2pdf(");
+        MenuAdd("chi2cdf(", MI_INSERT, 0, "chi2cdf(");
+        MenuAdd("binompdf(", MI_INSERT, 0, "binompdf(");
+        MenuAdd("binomcdf(", MI_INSERT, 0, "binomcdf(");
+        MenuAdd("poissonpdf(", MI_INSERT, 0, "poissonpdf(");
+        MenuAdd("poissoncdf(", MI_INSERT, 0, "poissoncdf(");
+        break;
+    case MENU_LIST:
+        scopy(sMenuTitle, "LIST", 32);
+        MenuAdd("SortA(", MI_INSERT, 0, "SortA(");
+        MenuAdd("SortD(", MI_INSERT, 0, "SortD(");
+        MenuAdd("dim(", MI_INSERT, 0, "dim(");
+        MenuAdd("seq(", MI_INSERT, 0, "seq(");
+        MenuAdd("cumSum(", MI_INSERT, 0, "cumSum(");
+        MenuAdd("deltaList(", MI_INSERT, 0, "deltaList(");
+        MenuAdd("mean(", MI_INSERT, 0, "mean(");
+        MenuAdd("median(", MI_INSERT, 0, "median(");
+        MenuAdd("sum(", MI_INSERT, 0, "sum(");
+        MenuAdd("prod(", MI_INSERT, 0, "prod(");
+        MenuAdd("stdDev(", MI_INSERT, 0, "stdDev(");
+        MenuAdd("variance(", MI_INSERT, 0, "variance(");
+        break;
+    case MENU_MATRIX: {
+        int i;
+        scopy(sMenuTitle, "MATRIX", 32);
+        for (i = 0; i < NMAT; i++) {
+            char lbl[36], txt[36];
+            lbl[0] = 0;
+            sappend(lbl, "[", 36);
+            {
+                char b[2];
+                b[0] = (char) ('A' + i); b[1] = 0;
+                sappend(lbl, b, 36);
+            }
+            sappend(lbl, "] einfuegen", 36);
+            txt[0] = 0;
+            sappend(txt, "[", 36);
+            {
+                char b[2];
+                b[0] = (char) ('A' + i); b[1] = 0;
+                sappend(txt, b, 36);
+            }
+            sappend(txt, "]", 36);
+            MenuAdd(lbl, MI_INSERT, 0, txt);
+        }
+        MenuAdd("det([A])", MI_INSERT, 0, "det([A])");
+        MenuAdd("rref([A])", MI_EVAL, 0, "rref([A])");
+        MenuAdd("ref([A])", MI_EVAL, 0, "ref([A])");
+        MenuAdd("[A]^-1", MI_EVAL, 0, "[A]^-1");
+        MenuAdd("[A]^T", MI_EVAL, 0, "[A]^T");
+        MenuAdd("Editor [A]", MI_ACTION, ACT_MAT_EDIT, 0);
+        break;
+    }
+    case MENU_VARS:
+        scopy(sMenuTitle, "VARS", 32);
+        MenuAdd("Xmin", MI_INSERT, 0, "Xmin");
+        MenuAdd("Xmax", MI_INSERT, 0, "Xmax");
+        MenuAdd("Ymin", MI_INSERT, 0, "Ymin");
+        MenuAdd("Ymax", MI_INSERT, 0, "Ymax");
+        MenuAdd("Y1", MI_INSERT, 0, "Y1");
+        MenuAdd("Y2", MI_INSERT, 0, "Y2");
+        MenuAdd("meanX", MI_INSERT, 0, "meanX");
+        MenuAdd("Sx", MI_INSERT, 0, "Sx");
+        MenuAdd("sigmaX", MI_INSERT, 0, "sigmaX");
+        MenuAdd("regA", MI_INSERT, 0, "regA");
+        MenuAdd("regB", MI_INSERT, 0, "regB");
+        MenuAdd("regR", MI_INSERT, 0, "regR");
+        MenuAdd("Ans", MI_INSERT, 0, "Ans");
+        break;
+    case MENU_RCL: {
+        int i;
+        scopy(sMenuTitle, "RCL", 32);
+        for (i = 0; i < 26; i++) {
+            char lbl[36];
+            lbl[0] = (char) ('A' + i);
+            lbl[1] = 0;
+            MenuAdd(lbl, MI_INSERT, 0, lbl);
+        }
+        MenuAdd("theta", MI_INSERT, 0, "theta");
+        break;
+    }
+    case MENU_STAT:
+        scopy(sMenuTitle, "STAT", 32);
+        MenuAdd("EDIT Listen", MI_SCREEN, SCR_LISTEDIT, 0);
+        MenuAdd("CALC > ", MI_MENU, MENU_STAT_CALC, 0);
+        MenuAdd("PLOT einstellen", MI_SCREEN, SCR_PLOTSET, 0);
+        MenuAdd("SortA L1", MI_ACTION, ACT_STAT_SORTA, 0);
+        MenuAdd("SortD L1", MI_ACTION, ACT_STAT_SORTD, 0);
+        MenuAdd("ClrList L1", MI_ACTION, ACT_STAT_CLRLIST, 0);
+        break;
+    case MENU_STAT_CALC:
+        scopy(sMenuTitle, "STAT CALC", 32);
+        MenuAdd("1-Var Stats L1", MI_ACTION, ACT_STAT_1VAR, 0);
+        MenuAdd("2-Var Stats", MI_ACTION, ACT_STAT_2VAR, 0);
+        MenuAdd("LinReg(ax+b)", MI_ACTION, ACT_STAT_LINREG, 0);
+        MenuAdd("QuadReg", MI_ACTION, ACT_STAT_QUADREG, 0);
+        MenuAdd("ExpReg", MI_ACTION, ACT_STAT_EXPREG, 0);
+        MenuAdd("PwrReg", MI_ACTION, ACT_STAT_PWRREG, 0);
+        MenuAdd("LnReg", MI_ACTION, ACT_STAT_LNREG, 0);
+        MenuAdd("ZTest(0,1) L1", MI_EVAL, 0, "ZTest(0,1)");
+        MenuAdd("TTest(0) L1", MI_EVAL, 0, "TTest(0)");
+        break;
+    case MENU_APPS:
+        scopy(sMenuTitle, "APPS", 32);
+        MenuAdd("Finanz (TVM)", MI_SCREEN, SCR_FINANCE, 0);
+        MenuAdd("Einheiten", MI_SCREEN, SCR_UNIT, 0);
+        MenuAdd("Periodensystem", MI_SCREEN, SCR_ELEM, 0);
+        MenuAdd("Katalog", MI_SCREEN, SCR_CATALOG, 0);
+        MenuAdd("Info", MI_ACTION, ACT_MEM_ABOUT, 0);
+        break;
+    case MENU_PRGM:
+        scopy(sMenuTitle, "PRGM", 32);
+        MenuAdd("Ausfuehren", MI_SCREEN, SCR_PRGM, 0);
+        MenuAdd("Bearbeiten", MI_ACTION, ACT_PRGM_EDIT, 0);
+        break;
+    case MENU_MEM:
+        scopy(sMenuTitle, "MEMORY", 32);
+        MenuAdd("About Ti84", MI_ACTION, ACT_MEM_ABOUT, 0);
+        MenuAdd("Check RAM", MI_ACTION, ACT_MEM_CHECK, 0);
+        MenuAdd("Clear Entries", MI_ACTION, ACT_MEM_CLEAR, 0);
+        MenuAdd("Reset All", MI_ACTION, ACT_MEM_RESET, 0);
+        break;
+    case MENU_ZOOM:
+        scopy(sMenuTitle, "ZOOM", 32);
+        MenuAdd("ZBox", MI_ACTION, ACT_ZOOM_BOX, 0);
+        MenuAdd("Zoom In", MI_ACTION, ACT_ZOOM_IN, 0);
+        MenuAdd("Zoom Out", MI_ACTION, ACT_ZOOM_OUT, 0);
+        MenuAdd("ZDecimal", MI_ACTION, ACT_ZOOM_DEC, 0);
+        MenuAdd("ZSquare", MI_ACTION, ACT_ZOOM_SQR, 0);
+        MenuAdd("ZStandard", MI_ACTION, ACT_ZOOM_STD, 0);
+        MenuAdd("ZTrig", MI_ACTION, ACT_ZOOM_TRIG, 0);
+        MenuAdd("ZInteger", MI_ACTION, ACT_ZOOM_INT, 0);
+        MenuAdd("ZoomStat", MI_ACTION, ACT_ZOOM_STAT, 0);
+        MenuAdd("ZFrac", MI_ACTION, ACT_ZOOM_FRAC, 0);
+        break;
+    case MENU_CALC:
+        scopy(sMenuTitle, "CALC", 32);
+        MenuAdd("value", MI_ACTION, ACT_CALC_VALUE, 0);
+        MenuAdd("zero", MI_ACTION, ACT_CALC_ZERO, 0);
+        MenuAdd("minimum", MI_ACTION, ACT_CALC_MIN, 0);
+        MenuAdd("maximum", MI_ACTION, ACT_CALC_MAX, 0);
+        MenuAdd("intersect", MI_ACTION, ACT_CALC_ISECT, 0);
+        MenuAdd("dy/dx", MI_ACTION, ACT_CALC_DERIV, 0);
+        MenuAdd("Integral f(x)dx", MI_ACTION, ACT_CALC_INTEG, 0);
+        break;
+    case MENU_LINK:
+        scopy(sMenuTitle, "LINK", 32);
+        MenuAdd("Kein Kabel", MI_ACTION, ACT_MEM_CHECK, 0);
+        break;
+    default:
+        scopy(sMenuTitle, "MENU", 32);
+        break;
+    }
+    sScreen = SCR_MENU;
+    RedrawChange();
+}
+
+/* FORMAT-Menue (2nd+ZOOM) als Menue mit Umschaltern. */
+static void
+OpenFormat(void)
+{
+    sMenuId = -1;
+    sMenuN = 0;
+    sMenuSel = 0;
+    sMenuScroll = 0;
+    if (sScreen != SCR_MENU) sMenuReturn = sScreen;
+    scopy(sMenuTitle, "FORMAT", 32);
+    MenuAdd(sPolarCoord ? "PolarCoord" : "RectCoord",
+            MI_ACTION, ACT_FORMAT_COORD, 0);
+    MenuAdd(sGridOn ? "GridOff" : "GridOn",
+            MI_ACTION, ACT_FORMAT_GRID, 0);
+    MenuAdd(sAxesOn ? "AxesOff" : "AxesOn",
+            MI_ACTION, ACT_FORMAT_AXES, 0);
+    MenuAdd(sLabelOn ? "LabelOff" : "LabelOn",
+            MI_ACTION, ACT_FORMAT_LABEL, 0);
+    sScreen = SCR_MENU;
+    RedrawChange();
+}
+
+/* Graphen-Fenster setzen und Graphen zeigen. */
+static void
+SetWindow(double xmin, double xmax, double xscl,
+          double ymin, double ymax, double yscl)
+{
+    tiXmin = xmin; tiXmax = xmax; tiXscl = xscl;
+    tiYmin = ymin; tiYmax = ymax; tiYscl = yscl;
+    sTrace = 0;
+    GoScreen(SCR_GRAPH);
+}
+
+/* Sonderaktion aus einem Menue ausfuehren. */
+static void
+DoAction(int act)
+{
+    char l1[64], l2[64], l3[64], t[40];
+    double x, y;
+    int i;
+    switch (act) {
+    case ACT_ZOOM_STD: SetWindow(-10, 10, 1, -10, 10, 1); return;
+    case ACT_ZOOM_DEC: SetWindow(-4.7, 4.7, 1, -3.1, 3.1, 1); return;
+    case ACT_ZOOM_TRIG:
+        SetWindow(-2 * TI_PI, 2 * TI_PI, TI_PI / 2, -4, 4, 1);
+        return;
+    case ACT_ZOOM_INT: SetWindow(-47, 47, 10, -31, 31, 10); return;
+    case ACT_ZOOM_FRAC:
+        SetWindow(-47.0 / 10, 47.0 / 10, 1, -31.0 / 10, 31.0 / 10, 1);
+        return;
+    case ACT_ZOOM_SQR: {
+        double cx = (tiXmin + tiXmax) / 2, cy = (tiYmin + tiYmax) / 2;
+        double w = tiXmax - tiXmin;
+        /* Quadratisch zum Display-Verhaeltnis (ca. 3:2) */
+        SetWindow(cx - w / 2, cx + w / 2, tiXscl,
+                  cy - w / 3, cy + w / 3, tiYscl);
+        return;
+    }
+    case ACT_ZOOM_IN: case ACT_ZOOM_OUT: {
+        double f = act == ACT_ZOOM_IN ? 0.25 : 4;
+        double cx = sTrace ? sTraceX : (tiXmin + tiXmax) / 2;
+        double cy = (tiYmin + tiYmax) / 2;
+        double w = (tiXmax - tiXmin) * f, h = (tiYmax - tiYmin) * f;
+        SetWindow(cx - w / 2, cx + w / 2, tiXscl,
+                  cy - h / 2, cy + h / 2, tiYscl);
+        return;
+    }
+    case ACT_ZOOM_BOX:
+        sZoomBox = 1;
+        sTrace = 1;
+        if (!tiY[0][0]) sTraceFunc = 0;
+        sTraceX = (tiXmin + tiXmax) / 2;
+        GoScreen(SCR_GRAPH);
+        sZoomBox = 1;
+        sTrace = 1;
+        RedrawChange();
+        return;
+    case ACT_ZOOM_STAT: {
+        double mnx = 0, mxx = 1, mny = 0, mxy = 1;
+        int n = tiListLen[0], m = tiListLen[1];
+        for (i = 0; i < n; i++) {
+            if (i == 0 || tiList[0][i] < mnx) mnx = tiList[0][i];
+            if (i == 0 || tiList[0][i] > mxx) mxx = tiList[0][i];
+        }
+        for (i = 0; i < m; i++) {
+            if (i == 0 || tiList[1][i] < mny) mny = tiList[1][i];
+            if (i == 0 || tiList[1][i] > mxy) mxy = tiList[1][i];
+        }
+        if (mxx <= mnx) mxx = mnx + 1;
+        if (mxy <= mny) mxy = mny + 1;
+        SetWindow(mnx - (mxx - mnx) * 0.1, mxx + (mxx - mnx) * 0.1, 1,
+                  mny - (mxy - mny) * 0.1, mxy + (mxy - mny) * 0.1, 1);
+        return;
+    }
+    case ACT_CALC_VALUE: case ACT_CALC_INTEG:
+        sCalcPrompt = act;
+        sCalcStep = 0;
+        GoScreen(SCR_GRAPH);
+        sCalcPrompt = act;
+        sGraphMsg[0] = 0;
+        sappend(sGraphMsg,
+                act == ACT_CALC_VALUE ? "X=" : "Lower=", 64);
+        sappend(sGraphMsg, sEdit, 64);
+        RedrawChange();
+        return;
+    case ACT_CALC_ZERO: case ACT_CALC_MIN: case ACT_CALC_MAX:
+    case ACT_CALC_DERIV: case ACT_CALC_ISECT: {
+        int yi = sTraceFunc;
+        /* Erste aktive Funktion nehmen, wenn TRACE aus ist */
+        if (!sTrace) {
+            for (i = 0; i < NYFUNC; i++)
+                if (tiYOn[i] && tiY[i][0]) { yi = i; break; }
+        }
+        x = sTrace ? sTraceX : (tiXmin + tiXmax) / 2;
+        GoScreen(SCR_GRAPH);
+        sTrace = 1;
+        sTraceFunc = yi;
+        if (act == ACT_CALC_ZERO) {
+            if (GraphZero(yi, x, &x)) {
+                sTraceX = x;
+                sGraphMsg[0] = 0;
+                sappend(sGraphMsg, "Zero X=", 64);
+                FmtNum(x, t); sappend(sGraphMsg, t, 64);
+            } else {
+                scopy(sGraphMsg, "No sign change", 64);
+            }
+        } else if (act == ACT_CALC_MIN || act == ACT_CALC_MAX) {
+            if (GraphExtremum(yi, act == ACT_CALC_MAX, &x, &y)) {
+                sTraceX = x;
+                sGraphMsg[0] = 0;
+                sappend(sGraphMsg,
+                        act == ACT_CALC_MIN ? "Minimum X=" : "Maximum X=",
+                        64);
+                FmtNum(x, t); sappend(sGraphMsg, t, 64);
+                sappend(sGraphMsg, " Y=", 64);
+                FmtNum(y, t); sappend(sGraphMsg, t, 64);
+            } else {
+                scopy(sGraphMsg, "ERR", 64);
+            }
+        } else if (act == ACT_CALC_DERIV) {
+            double d = GraphDeriv(yi, x);
+            sTraceX = x;
+            sGraphMsg[0] = 0;
+            sappend(sGraphMsg, "dy/dx=", 64);
+            FmtNum(d, t); sappend(sGraphMsg, t, 64);
+            calcErr = ERR_NONE;
+        } else {
+            int y2 = -1;
+            for (i = 0; i < NYFUNC; i++)
+                if (i != yi && tiYOn[i] && tiY[i][0]) { y2 = i; break; }
+            if (y2 < 0) {
+                scopy(sGraphMsg, "Nur eine Funktion", 64);
+            } else if (GraphIntersect(yi, y2, x, &x, &y)) {
+                sTraceX = x;
+                sGraphMsg[0] = 0;
+                sappend(sGraphMsg, "Intersect X=", 64);
+                FmtNum(x, t); sappend(sGraphMsg, t, 64);
+                sappend(sGraphMsg, " Y=", 64);
+                FmtNum(y, t); sappend(sGraphMsg, t, 64);
+            } else {
+                scopy(sGraphMsg, "Kein Schnittpunkt", 64);
+            }
+        }
+        RedrawChange();
+        return;
+    }
+    case ACT_STAT_1VAR: case ACT_STAT_2VAR: {
+        double mean, sx, sigma, n, sum, sumsq, q1, med, q3;
+        if (!ListStats(0, &mean, &sx, &sigma, &n, &sum, &sumsq)) {
+            ShowInfo("1-Var Stats", "L1 ist leer", 0, 0, 0);
+            return;
+        }
+        tiStatMean = mean; tiStatSx = sx;
+        tiStatSigma = sigma; tiStatN = n;
+        ListQuartiles(0, &q1, &med, &q3);
+        l1[0] = 0; sappend(l1, "mean=", 64);
+        FmtNum(mean, t); sappend(l1, t, 64);
+        sappend(l1, " n=", 64);
+        FmtNum(n, t); sappend(l1, t, 64);
+        l2[0] = 0; sappend(l2, "Sx=", 64);
+        FmtNum(sx, t); sappend(l2, t, 64);
+        l3[0] = 0; sappend(l3, "sigma=", 64);
+        FmtNum(sigma, t); sappend(l3, t, 64);
+        {
+            static char l4[64];
+            l4[0] = 0; sappend(l4, "Med=", 64);
+            FmtNum(med, t); sappend(l4, t, 64);
+            sappend(l4, " Q1=", 64);
+            FmtNum(q1, t); sappend(l4, t, 64);
+            sappend(l4, " Q3=", 64);
+            FmtNum(q3, t); sappend(l4, t, 64);
+            if (act == ACT_STAT_2VAR
+                && ListStats(1, &mean, &sx, &sigma, &n, &sum, &sumsq)) {
+                sappend(l1, " meanY=", 64);
+                FmtNum(mean, t); sappend(l1, t, 64);
+                ShowInfo("2-Var Stats", l1, l2, l3, l4);
+            } else {
+                ShowInfo("1-Var Stats", l1, l2, l3, l4);
+            }
+        }
+        return;
+    }
+    case ACT_STAT_LINREG: case ACT_STAT_QUADREG:
+    case ACT_STAT_EXPREG: case ACT_STAT_PWRREG:
+    case ACT_STAT_LNREG: {
+        int ok;
+        const char *title;
+        if (act == ACT_STAT_LINREG) {
+            ok = LinReg(0, 1); title = "LinReg";
+        } else if (act == ACT_STAT_QUADREG) {
+            ok = QuadReg(0, 1); title = "QuadReg";
+        } else if (act == ACT_STAT_EXPREG) {
+            ok = TransReg(0, 1, 0); title = "ExpReg";
+        } else if (act == ACT_STAT_PWRREG) {
+            ok = TransReg(0, 1, 1); title = "PwrReg";
+        } else {
+            ok = TransReg(0, 1, 2); title = "LnReg";
+        }
+        if (!ok) {
+            ShowInfo(title, "Zu wenig Daten in L1/L2", 0, 0, 0);
+            return;
+        }
+        l1[0] = 0; sappend(l1, "a=", 64);
+        FmtNum(tiRegA, t); sappend(l1, t, 64);
+        l2[0] = 0; sappend(l2, "b=", 64);
+        FmtNum(tiRegB, t); sappend(l2, t, 64);
+        l3[0] = 0;
+        if (act == ACT_STAT_QUADREG) {
+            sappend(l3, "c=", 64);
+            FmtNum(tiRegC, t); sappend(l3, t, 64);
+            sappend(l3, " R2=", 64);
+        } else {
+            sappend(l3, "r=", 64);
+        }
+        FmtNum(tiRegR, t); sappend(l3, t, 64);
+        ShowInfo(title, l1, l2, l3, 0);
+        return;
+    }
+    case ACT_STAT_SORTA: case ACT_STAT_SORTD: {
+        int j, n = tiListLen[0];
+        for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++)
+                if (act == ACT_STAT_SORTA
+                    ? tiList[0][j] < tiList[0][i]
+                    : tiList[0][j] > tiList[0][i]) {
+                    double tmp = tiList[0][i];
+                    tiList[0][i] = tiList[0][j];
+                    tiList[0][j] = tmp;
+                }
+        GoScreen(SCR_LISTEDIT);
+        return;
+    }
+    case ACT_STAT_CLRLIST:
+        tiListLen[0] = 0;
+        GoScreen(SCR_LISTEDIT);
+        return;
+    case ACT_MEM_ABOUT: {
+        /* Diagnose fuer Johannes (1.7): In 1.6 zeigte das
+         * About bei ihm "FP-Test OK", Home gab aber 0 -
+         * die eigenen Stubs waren wegen fehlender public-
+         * Deklaration gar nicht eingebunden, Glue hatte
+         * watcomc still dazugelinkt. Darum zeigt die
+         * Diagnose jetzt jeden Schritt des Home-Wegs
+         * einzeln: direktes Rechnen mit Konstanten, den
+         * echten Parser ("1+1" und nur "2"), die ganze
+         * Home-Auswertung samt FmtNum(2), dazu die
+         * Hex-Rohwerte von Parser- und Ans-Ergebnis
+         * (2 = 4000000000000000, 0 = 0000000000000000) und
+         * Fix/Sci aus dem Modus. Ein Screenshot davon zeigt
+         * genau, wo eine 0 entstuende. Ans und Fehlercode
+         * werden danach wiederhergestellt. */
+        static char l1[48], l2[48], l3[48], l4[48], l5[48];
+        volatile double eins = 1, gross = 1234, teil = 456;
+        double s1 = eins + eins;
+        double s2 = gross + teil;
+        Val pv;
+        char out[80], t[40], hex[17];
+        Cx saveAns = tiAns;
+        int saveErr = calcErr;
+        double parserVal = 0, zahlVal = 0, ansVal;
+        if (EvalExpr("1+1", 0, 0, &pv) == 0) parserVal = pv.c.re;
+        if (EvalExpr("2", 0, 0, &pv) == 0) zahlVal = pv.c.re;
+        EvalStatement("1+1", out, 80);
+        ansVal = tiAns.re;
+        tiAns = saveAns;
+        calcErr = saveErr;
+        scopy(l1, "FP 1+1=", 48);
+        sappend(l1, s1 == 2 ? "2" : "?", 48);
+        sappend(l1, " 1234+456=", 48);
+        sappend(l1, s2 == 1690 ? "1690 OK" : "? FEHLER", 48);
+        scopy(l2, "Parser 1+1=", 48);
+        FmtNum(parserVal, t); sappend(l2, t, 48);
+        sappend(l2, " Zahl2=", 48);
+        FmtNum(zahlVal, t); sappend(l2, t, 48);
+        scopy(l3, "Home 1+1=", 48);
+        sappend(l3, out, 48);
+        sappend(l3, " Fmt2=", 48);
+        FmtNum(2, t); sappend(l3, t, 48);
+        scopy(l4, "Hex P=", 48);
+        TiHexDouble(parserVal, hex); sappend(l4, hex, 48);
+        scopy(l5, "Hex A=", 48);
+        TiHexDouble(ansVal, hex); sappend(l5, hex, 48);
+        sappend(l5, " F=", 48); appendLong(l5, tiFix, 48);
+        sappend(l5, " S=", 48); appendLong(l5, tiSci, 48);
+        ShowInfo5("Ti84 1.8", l1, l2, l3, l4, l5);
+        return;
+    }
+    case ACT_MEM_CHECK:
+        ShowInfo("MEMORY", "Variablen A-Z, Listen L1-L6",
+                 "Matrizen [A]-[E], Y1-Y0", "Programme: 3", 0);
+        return;
+    case ACT_MEM_CLEAR:
+        sHistN = 0;
+        sLastExpr[0] = 0;
+        GoScreen(SCR_HOME);
+        return;
+    case ACT_MEM_RESET:
+        CalcReset();
+        sHistN = 0;
+        sEdit[0] = 0; sEditCur = 0;
+        sDrawN = 0;
+        GoScreen(SCR_HOME);
+        return;
+    case ACT_DRAW_CLEAR:
+        sDrawN = 0;
+        GoScreen(SCR_GRAPH);
+        return;
+    case ACT_DRAW_LINE: case ACT_DRAW_HORZ: case ACT_DRAW_VERT:
+    case ACT_DRAW_TANGENT: case ACT_DRAW_CIRCLE:
+    case ACT_DRAW_SHADE: case ACT_DRAW_TEXT:
+        if (sDrawN < NDRAW) {
+            int k = sDrawN++;
+            sDrawTxt[k][0] = 0;
+            if (act == ACT_DRAW_LINE) {
+                sDrawKind[k] = 1;
+                sDrawP[k][0] = tiXmin; sDrawP[k][1] = tiYmin;
+                sDrawP[k][2] = tiXmax; sDrawP[k][3] = tiYmax;
+            } else if (act == ACT_DRAW_HORZ) {
+                sDrawKind[k] = 2; sDrawP[k][0] = 0;
+            } else if (act == ACT_DRAW_VERT) {
+                sDrawKind[k] = 3; sDrawP[k][0] = 0;
+            } else if (act == ACT_DRAW_TANGENT) {
+                sDrawKind[k] = 4; sDrawP[k][0] = sTraceX;
+            } else if (act == ACT_DRAW_CIRCLE) {
+                sDrawKind[k] = 5;
+                sDrawP[k][0] = 0; sDrawP[k][1] = 0;
+                sDrawP[k][2] = (tiXmax - tiXmin) / 4;
+            } else if (act == ACT_DRAW_SHADE) {
+                sDrawKind[k] = 6;
+            } else {
+                sDrawKind[k] = 7;
+                sDrawP[k][0] = tiXmin + (tiXmax - tiXmin) * 0.1;
+                sDrawP[k][1] = tiYmax - (tiYmax - tiYmin) * 0.1;
+                scopy(sDrawTxt[k], "Ti84", 32);
+            }
+        }
+        GoScreen(SCR_GRAPH);
+        return;
+    case ACT_MAT_EDIT:
+        sMatSel = 0; sMatRow = 0; sMatCol = 0;
+        GoScreen(SCR_MATEDIT);
+        return;
+    case ACT_PRGM_EDIT:
+        GoScreen(SCR_PRGMEDIT);
+        return;
+    case ACT_FORMAT_GRID: sGridOn = !sGridOn; OpenFormat(); return;
+    case ACT_FORMAT_AXES: sAxesOn = !sAxesOn; OpenFormat(); return;
+    case ACT_FORMAT_LABEL: sLabelOn = !sLabelOn; OpenFormat(); return;
+    case ACT_FORMAT_COORD:
+        sPolarCoord = !sPolarCoord;
+        OpenFormat();
+        return;
+    default:
+        GoScreen(SCR_HOME);
+        return;
+    }
+}
+
+/* Menuepunkt auswaehlen. */
+static void
+MenuSelect(int idx)
+{
+    int kind, param;
+    char txt[36];
+    if (idx < 0 || idx >= sMenuN) return;
+    kind = sMenuKind[idx];
+    param = sMenuParam[idx];
+    scopy(txt, sMenuTxt[idx], 36);
+    if (kind == MI_MENU) {
+        OpenMenu(param);
+        return;
+    }
+    if (kind == MI_SCREEN) {
+        GoScreen(param);
+        return;
+    }
+    if (kind == MI_ACTION) {
+        DoAction(param);
+        return;
+    }
+    if (kind == MI_EVAL) {
+        GoScreen(SCR_HOME);
+        scopy(sEdit, txt, EXPRMAX);
+        sEditCur = slen(sEdit);
+        EvalHome();
+        return;
+    }
+    /* MI_INSERT: zurueck zum Ausgangsbildschirm und einfuegen */
+    {
+        int ret = sMenuReturn;
+        if (ret == SCR_MENU) ret = SCR_HOME;
+        sScreen = ret;
+        InsertText(txt);
+        RedrawChange();
+    }
+}
+
+/* Vor dem Verlassen eines Feld-Editors speichern. */
+static int
+LeaveFields(void)
+{
+    if (sScreen == SCR_YEDIT || sScreen == SCR_WINDOW
+        || sScreen == SCR_TBLSET || sScreen == SCR_FINANCE
+        || sScreen == SCR_PRGMEDIT) {
+        if (!CommitFields()) {
+            scopy(sErrExpr, sFieldBuf[sFieldSel], EXPRMAX);
+            sErrShow = 1; sErrCode = calcErr;
+            sErrSel = 0;
+            RedrawChange();
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Y-Funktionen vor GRAPH/TABLE/TRACE auf Formfehler
+ * pruefen (1.2): sin(2, cos(8, <sin(2 oder Y1=Y1 zeigen
+ * ERR:SYNTAX/ERR:UNDEFINED mit 1:Quit / 2:Goto und bleiben
+ * im Y=-Editor, statt abzustuerzen (KR-07) oder eine leere
+ * Achse zu zeigen. Rueckgabe 0, wenn ein Fehler gezeigt
+ * wird; der Aufrufer wechselt dann nicht den Bildschirm. */
+static int
+ValidateYOrError(void)
+{
+    int err = ERR_NONE;
+    int yi;
+    if (tiFuncMode != 0) return 1;
+    yi = FirstBadYFunc(&err);
+    if (yi < 0) return 1;
+    calcErr = err;
+    scopy(sErrExpr, tiY[yi], EXPRMAX);
+    sErrShow = 1; sErrCode = calcErr;
+    sErrSel = 1;    /* Goto ist die sinnvolle Vorauswahl */
+    if (sScreen == SCR_YEDIT) {
+        sFieldSel = yi;
+        sFieldCur = slen(sFieldBuf[yi]);
+    }
+    RedrawChange();
+    return 0;
+}
+
+static void
+SwitchScreen(int scr)
+{
+    if (!LeaveFields()) return;
+    if ((scr == SCR_GRAPH || scr == SCR_TABLE)
+        && !ValidateYOrError()) {
+        /* Fehleranzeige steht; im Y=-Editor bleiben, sonst
+         * dorthin zurueck, damit Goto korrigieren kann. */
+        if (sScreen != SCR_YEDIT) {
+            int yi, savedErr = sErrCode;
+            yi = FirstBadYFunc(0);
+            if (yi < 0) yi = 0;
+            GoScreen(SCR_YEDIT);
+            sFieldSel = yi;
+            sFieldCur = slen(sFieldBuf[yi]);
+            /* FirstBadYFunc setzt calcErr zurueck; der
+             * Schnappschuss aus ValidateYOrError gilt. */
+            sErrShow = 1; sErrCode = savedErr;
+            sErrSel = 1;
+            RedrawChange();
+        }
+        return;
+    }
+    if (scr == SCR_GRAPH) sPlotOn = sPlotOn && sScreen == SCR_PLOTSET;
+    GoScreen(scr);
+}
+
+/* Zelle im Listen-/Matrix-Editor uebernehmen. */
+static void
+CommitCell(void)
+{
+    Val v;
+    if (!sCellBuf[0]) return;
+    if (EvalExpr(sCellBuf, 0, 0, &v)) {
+        sErrShow = 1; sErrCode = calcErr;
+        sErrSel = 0;
+        scopy(sErrExpr, sCellBuf, EXPRMAX);
+        return;
+    }
+    if (sScreen == SCR_LISTEDIT) {
+        while (tiListLen[sListCol] <= sListRow)
+            tiList[sListCol][tiListLen[sListCol]++] = 0;
+        tiList[sListCol][sListRow] = ValReal(&v);
+    } else if (sScreen == SCR_MATEDIT) {
+        tiMat[sMatSel][sMatRow][sMatCol] = ValReal(&v);
+    }
+    calcErr = ERR_NONE;
+    sCellBuf[0] = 0;
+    sCellCur = 0;
+}
+
+/* ENTER-Taste je Bildschirm. */
+static void
+EnterKey(void)
+{
+    int i;
+    ClampState();
+    if (sErrShow) {
+        sErrShow = 0;
+        calcErr = ERR_NONE;
+        if (sErrSel == 1) {
+            /* Goto: Ausdruck zur Korrektur zurueckholen */
+            if (sScreen == SCR_HOME) {
+                scopy(sEdit, sErrExpr, EXPRMAX);
+                sEditCur = slen(sEdit);
+            }
+        } else {
+            sScreen = SCR_HOME;
+        }
+        RedrawChange();
+        return;
+    }
+    switch (sScreen) {
+    case SCR_HOME:
+        EvalHome();
+        return;
+    case SCR_MENU:
+        MenuSelect(sMenuSel);
+        return;
+    case SCR_YEDIT:
+        if (tiFuncMode == 0 && sFieldCur == 0) {
+            /* Auf dem Gleichheitszeichen: Funktion an/aus */
+            tiYOn[sFieldSel] = !tiYOn[sFieldSel];
+            {
+                char lbl[24];
+                lbl[0] = 0;
+                sappend(lbl, "Y", 24);
+                appendLong(lbl, sFieldSel == 9 ? 0 : sFieldSel + 1, 24);
+                sappend(lbl, tiYOn[sFieldSel] ? "=" : "/=", 24);
+                scopy(sFieldLbl[sFieldSel], lbl, 24);
+            }
+            RedrawChange();
+            return;
+        }
+        if (sFieldSel < sFieldN - 1) {
+            sFieldSel++;
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+            RedrawChange();
+        } else {
+            SwitchScreen(SCR_GRAPH);
+        }
+        return;
+    case SCR_WINDOW: case SCR_TBLSET:
+        if (sFieldSel < sFieldN - 1) {
+            sFieldSel++;
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+            RedrawChange();
+        } else {
+            SwitchScreen(sScreen == SCR_WINDOW ? SCR_GRAPH : SCR_TABLE);
+        }
+        return;
+    case SCR_FINANCE:
+        if (CommitFields() && TvmSolve(sFieldSel)) {
+            static const char *lbl[5] = { "N=", "I%=", "PV=", "PMT=", "FV=" };
+            for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvm[i]);
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+        } else {
+            sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+            scopy(sErrExpr, sFieldBuf[sFieldSel], EXPRMAX);
+        }
+        RedrawChange();
+        return;
+    case SCR_PRGMEDIT:
+        if (sFieldSel < sFieldN - 1) {
+            sFieldSel++;
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+            RedrawChange();
+        } else {
+            SwitchScreen(SCR_PRGM);
+        }
+        return;
+    case SCR_ELEM: {
+        Val v;
+        int num;
+        char l1[64], l2[64], l3[64], t[40];
+        if (EvalExpr(sFieldBuf[0], 0, 0, &v)) {
+            sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+            RedrawChange();
+            return;
+        }
+        num = (int) ValReal(&v);
+        if (num < 1 || num > 118) {
+            ShowInfo("ELEMENT", "Nummer 1 bis 118", 0, 0, 0);
+            return;
+        }
+        l1[0] = 0;
+        appendLong(l1, num, 64);
+        sappend(l1, " ", 64);
+        sappend(l1, elemSym[num - 1], 64);
+        sappend(l1, " ", 64);
+        sappend(l1, elemName[num - 1], 64);
+        l2[0] = 0;
+        sappend(l2, "Atommasse ", 64);
+        FmtNum(elemMass[num - 1], t);
+        sappend(l2, t, 64);
+        sappend(l2, " u", 64);
+        l3[0] = 0;
+        ShowInfo("PERIODENSYSTEM", l1, l2, l3[0] ? l3 : 0, 0);
+        return;
+    }
+    case SCR_MODE:
+        GoScreen(SCR_HOME);
+        return;
+    case SCR_GRAPH:
+        if (sCalcPrompt) {
+            Val v;
+            double val;
+            if (EvalExpr(sEdit[0] ? sEdit : "0", 0, 0, &v)) {
+                sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+                RedrawChange();
+                return;
+            }
+            val = ValReal(&v);
+            sEdit[0] = 0; sEditCur = 0;
+            if (sCalcPrompt == ACT_CALC_VALUE) {
+                int yi = sTraceFunc;
+                double y;
+                calcErr = ERR_NONE;
+                y = EvalYAt(yi, val);
+                sTrace = 1;
+                sTraceX = val;
+                sGraphMsg[0] = 0;
+                sappend(sGraphMsg, "X=", 64);
+                {
+                    char t[40];
+                    FmtNum(val, t); sappend(sGraphMsg, t, 64);
+                    sappend(sGraphMsg, " Y=", 64);
+                    if (calcErr) sappend(sGraphMsg, "ERR", 64);
+                    else { FmtNum(y, t); sappend(sGraphMsg, t, 64); }
+                }
+                calcErr = ERR_NONE;
+                sCalcPrompt = 0;
+            } else if (sCalcStep == 0) {
+                sCalcX1 = val;
+                sCalcStep = 1;
+                scopy(sGraphMsg, "Upper=", 64);
+            } else {
+                double integ = GraphIntegral(sTraceFunc, sCalcX1, val);
+                sGraphMsg[0] = 0;
+                sappend(sGraphMsg, "Integral=", 64);
+                {
+                    char t[40];
+                    if (calcErr) sappend(sGraphMsg, "ERR", 64);
+                    else { FmtNum(integ, t); sappend(sGraphMsg, t, 64); }
+                }
+                calcErr = ERR_NONE;
+                sCalcPrompt = 0;
+            }
+            RedrawChange();
+            return;
+        }
+        if (sZoomBox == 1) {
+            sZoomX1 = sTraceX;
+            sZoomY1 = sCursorY;
+            sZoomBox = 2;
+            RedrawChange();
+            return;
+        }
+        if (sZoomBox == 2) {
+            double x0 = sZoomX1 < sTraceX ? sZoomX1 : sTraceX;
+            double x1 = sZoomX1 < sTraceX ? sTraceX : sZoomX1;
+            double y0 = sZoomY1 < sCursorY ? sZoomY1 : sCursorY;
+            double y1 = sZoomY1 < sCursorY ? sCursorY : sZoomY1;
+            sZoomBox = 0;
+            if (x1 > x0 && y1 > y0)
+                SetWindow(x0, x1, tiXscl, y0, y1, tiYscl);
+            else
+                RedrawChange();
+            return;
+        }
+        sTrace = !sTrace;
+        sGraphMsg[0] = 0;
+        RedrawChange();
+        return;
+    case SCR_LISTEDIT:
+        CommitCell();
+        if (!sErrShow && sListRow < LISTMAX - 1) sListRow++;
+        RedrawChange();
+        return;
+    case SCR_MATEDIT:
+        CommitCell();
+        if (!sErrShow) {
+            sMatCol++;
+            if (sMatCol >= tiMatC[sMatSel]) {
+                sMatCol = 0;
+                if (sMatRow < tiMatR[sMatSel] - 1) sMatRow++;
+            }
+        }
+        RedrawChange();
+        return;
+    case SCR_CATALOG: {
+        const char *item = CatalogItem(sCatSel);
+        char txt[36];
+        scopy(txt, item, 36);
+        if (seq_(txt, "LinReg") || seq_(txt, "QuadReg")
+            || seq_(txt, "expReg")) {
+            OpenMenu(MENU_STAT_CALC);
+            return;
+        }
+        GoScreen(SCR_HOME);
+        InsertText(txt);
+        RedrawChange();
+        return;
+    }
+    case SCR_PRGM: {
+        int r = RunProgram(sProgSel);
+        (void) r;
+        GoScreen(SCR_PRGMOUT);
+        return;
+    }
+    case SCR_PLOTSET:
+        sPlotOn = 1;
+        GoScreen(SCR_GRAPH);
+        sPlotOn = 1;
+        RedrawChange();
+        return;
+    case SCR_INFO: case SCR_PRGMOUT:
+        GoScreen(SCR_HOME);
+        return;
+    default:
+        GoScreen(SCR_HOME);
+        return;
+    }
+}
+
+/* Pfeiltasten je Bildschirm. dir: 0 hoch 1 runter 2 links 3 rechts */
+static void
+ArrowKey(int dir)
+{
+    int i;
+    ClampState();
+    if (sErrShow) {
+        if (dir == 0) sErrSel = 0;
+        if (dir == 1) sErrSel = 1;
+        RedrawChange();
+        return;
+    }
+    switch (sScreen) {
+    case SCR_HOME:
+        if (dir == 2 && sEditCur > 0) sEditCur--;
+        else if (dir == 3 && sEditCur < slen(sEdit)) sEditCur++;
+        else if (dir == 0 && sHistN > 0) {
+            /* Letzte Eingabe zurueckholen (ENTRY) */
+            scopy(sEdit, sHistExpr[sHistN - 1], EXPRMAX);
+            sEditCur = slen(sEdit);
+        } else if (dir == 1) {
+            sEdit[0] = 0; sEditCur = 0;
+        }
+        break;
+    case SCR_MENU:
+        if (dir == 0 && sMenuSel > 0) sMenuSel--;
+        else if (dir == 1 && sMenuSel < sMenuN - 1) sMenuSel++;
+        break;
+    case SCR_YEDIT: case SCR_WINDOW: case SCR_TBLSET:
+    case SCR_FINANCE: case SCR_PRGMEDIT: case SCR_ELEM:
+        if (dir == 0 && sFieldSel > 0) {
+            sFieldSel--;
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+        } else if (dir == 1 && sFieldSel < sFieldN - 1) {
+            sFieldSel++;
+            sFieldCur = slen(sFieldBuf[sFieldSel]);
+        } else if (dir == 2 && sFieldCur > 0) sFieldCur--;
+        else if (dir == 3 && sFieldCur < slen(sFieldBuf[sFieldSel]))
+            sFieldCur++;
+        break;
+    case SCR_MODE:
+        if (dir == 0 && sModeRow > 0) sModeRow--;
+        else if (dir == 1 && sModeRow < 7) sModeRow++;
+        else if (dir == 2 || dir == 3) {
+            int d = dir == 3 ? 1 : -1;
+            switch (sModeRow) {
+            case 0: tiSci = (tiSci + d + 3) % 3; break;
+            case 1:
+                tiFix += d;
+                if (tiFix < -1) tiFix = 9;
+                if (tiFix > 9) tiFix = -1;
+                break;
+            case 2: tiDeg = !tiDeg; break;
+            case 3: tiFuncMode = (tiFuncMode + d + 4) % 4; break;
+            case 4: tiDot = !tiDot; break;
+            case 5: sSimul = !sSimul; break;
+            case 6: tiCplx = (tiCplx + d + 3) % 3; break;
+            case 7: sSplit = (sSplit + d + 3) % 3; break;
+            }
+        }
+        break;
+    case SCR_GRAPH: {
+        double dx = (tiXmax - tiXmin) / 50;
+        double dy = (tiYmax - tiYmin) / 50;
+        sGraphMsg[0] = 0;
+        if (dir == 2) sTraceX -= dx;
+        else if (dir == 3) sTraceX += dx;
+        else if (sZoomBox || !sTrace) {
+            if (dir == 0) sCursorY += dy;
+            else if (dir == 1) sCursorY -= dy;
+        } else if (dir == 0 || dir == 1) {
+            /* Funktion wechseln */
+            int step = dir == 1 ? 1 : -1;
+            for (i = 0; i < NYFUNC; i++) {
+                sTraceFunc = (sTraceFunc + step + NYFUNC) % NYFUNC;
+                if (tiYOn[sTraceFunc] && tiY[sTraceFunc][0]) break;
+            }
+        }
+        if (sTraceX < tiXmin) sTraceX = tiXmin;
+        if (sTraceX > tiXmax) sTraceX = tiXmax;
+        if (sCursorY < tiYmin) sCursorY = tiYmin;
+        if (sCursorY > tiYmax) sCursorY = tiYmax;
+        if (!sTrace && !sZoomBox) {
+            char t[40];
+            sGraphMsg[0] = 0;
+            sappend(sGraphMsg, "X=", 64);
+            FmtNum(sTraceX, t); sappend(sGraphMsg, t, 64);
+            sappend(sGraphMsg, " Y=", 64);
+            FmtNum(sCursorY, t); sappend(sGraphMsg, t, 64);
+        }
+        break;
+    }
+    case SCR_TABLE:
+        if (dir == 1) sTblScroll++;
+        else if (dir == 0 && sTblScroll > 0) sTblScroll--;
+        break;
+    case SCR_LISTEDIT:
+        CommitCell();
+        if (dir == 0 && sListRow > 0) sListRow--;
+        else if (dir == 1 && sListRow < LISTMAX - 1) sListRow++;
+        else if (dir == 2 && sListCol > 0) sListCol--;
+        else if (dir == 3 && sListCol < NLIST - 1) sListCol++;
+        break;
+    case SCR_MATEDIT:
+        CommitCell();
+        if (dir == 0 && sMatRow > 0) sMatRow--;
+        else if (dir == 1 && sMatRow < tiMatR[sMatSel] - 1) sMatRow++;
+        else if (dir == 2 && sMatCol > 0) sMatCol--;
+        else if (dir == 3 && sMatCol < tiMatC[sMatSel] - 1) sMatCol++;
+        break;
+    case SCR_CATALOG:
+        if (dir == 0 && sCatSel > 0) sCatSel--;
+        else if (dir == 1 && sCatSel < CatalogCount() - 1) sCatSel++;
+        break;
+    case SCR_PRGM:
+        if (dir == 0 && sProgSel > 0) sProgSel--;
+        else if (dir == 1 && sProgSel < NPROG - 1) sProgSel++;
+        break;
+    case SCR_UNIT: {
+        int maxFrom, maxTo;
+        if (dir == 0 && sUnitRow > 0) sUnitRow--;
+        else if (dir == 1 && sUnitRow < 3) sUnitRow++;
+        else if (dir == 2 || dir == 3) {
+            int d = dir == 3 ? 1 : -1;
+            if (sUnitRow == 0) {
+                sUnitGroup = (sUnitGroup + d + 8) % 8;
+                sUnitFrom = 0;
+                sUnitTo = sUnitGroup < 7 ? 1 : 1;
+            } else if (sUnitRow == 1 || sUnitRow == 2) {
+                int cnt = 0;
+                if (sUnitGroup < 7) {
+                    while (unitGroups[sUnitGroup][cnt].name) cnt++;
+                } else cnt = 3;
+                maxFrom = cnt; maxTo = cnt;
+                (void) maxFrom; (void) maxTo;
+                if (sUnitRow == 1)
+                    sUnitFrom = (sUnitFrom + d + cnt) % cnt;
+                else
+                    sUnitTo = (sUnitTo + d + cnt) % cnt;
+            }
+        }
+        break;
+    }
+    case SCR_PLOTSET:
+        if (dir == 0 && sUnitRow > 0) sUnitRow--;
+        else if (dir == 1 && sUnitRow < 3) sUnitRow++;
+        else if (dir == 2 || dir == 3) {
+            int d = dir == 3 ? 1 : -1;
+            if (sUnitRow == 0) sPlotOn = !sPlotOn;
+            else if (sUnitRow == 1)
+                sPlotType = (sPlotType + d + 4) % 4;
+            else if (sUnitRow == 2)
+                sPlotLX = (sPlotLX + d + NLIST) % NLIST;
+            else
+                sPlotLY = (sPlotLY + d + NLIST) % NLIST;
+        }
+        break;
+    default:
+        break;
+    }
+    RedrawChange();
+}
+
+/* CLEAR-Taste je Bildschirm. */
+static void
+ClearKey(void)
+{
+    ClampState();
+    if (sErrShow) {
+        sErrShow = 0;
+        calcErr = ERR_NONE;
+        sScreen = SCR_HOME;
+        RedrawChange();
+        return;
+    }
+    switch (sScreen) {
+    case SCR_HOME:
+        if (sEdit[0]) {
+            PushUndo();
+            sEdit[0] = 0;
+            sEditCur = 0;
+        } else {
+            sHistN = 0;
+        }
+        break;
+    case SCR_MENU:
+        sScreen = sMenuReturn == SCR_MENU ? SCR_HOME : sMenuReturn;
+        break;
+    case SCR_GRAPH:
+        if (sCalcPrompt) {
+            sCalcPrompt = 0;
+            sEdit[0] = 0; sEditCur = 0;
+        } else if (sDrawN > 0) {
+            sDrawN = 0;
+        } else {
+            GoScreen(SCR_HOME);
+            return;
+        }
+        break;
+    case SCR_LISTEDIT: case SCR_MATEDIT: case SCR_UNIT:
+        sCellBuf[0] = 0;
+        sCellCur = 0;
+        break;
+    case SCR_CATALOG:
+        if (sCatFilter[0]) {
+            sCatFilter[0] = 0;
+            sCatSel = 0;
+        } else {
+            GoScreen(SCR_HOME);
+            return;
+        }
+        break;
+    case SCR_YEDIT: case SCR_WINDOW: case SCR_TBLSET:
+    case SCR_FINANCE: case SCR_PRGMEDIT: case SCR_ELEM:
+        sFieldBuf[sFieldSel][0] = 0;
+        sFieldCur = 0;
+        break;
+    default:
+        GoScreen(SCR_HOME);
+        return;
+    }
+    RedrawChange();
+}
+
+#pragma code_seg("CalcCode2")
+
+/* Einfuege-Text einer Taste im Normalmodus, 0 wenn keine. */
+static const char *
+NormalInsert(int key)
+{
+    switch (key) {
+    case K_0: return "0";
+    case K_1: return "1";
+    case K_2: return "2";
+    case K_3: return "3";
+    case K_4: return "4";
+    case K_5: return "5";
+    case K_6: return "6";
+    case K_7: return "7";
+    case K_8: return "8";
+    case K_9: return "9";
+    case K_DOT: return ".";
+    case K_NEG: return "-";
+    case K_ADD: return "+";
+    case K_SUB: return "-";
+    case K_MUL: return "*";
+    case K_DIV: return "/";
+    case K_POW: return "^";
+    case K_COMMA: return ",";
+    case K_LPAREN: return "(";
+    case K_RPAREN: return ")";
+    case K_SIN: return "sin(";
+    case K_COS: return "cos(";
+    case K_TAN: return "tan(";
+    case K_LOG: return "log(";
+    case K_LN: return "ln(";
+    case K_XINV: return "^-1";
+    case K_X2: return "^2";
+    case K_STO: return "->";
+    case K_XTN:
+        return tiFuncMode == 1 ? "T"
+             : tiFuncMode == 2 ? "theta"
+             : tiFuncMode == 3 ? "N" : "X";
+    default: return 0;
+    }
+}
+
+/* 2nd-Belegung ausfuehren. */
+static void
+SecondKey(int key)
+{
+    switch (key) {
+    case K_YEQ: SwitchScreen(SCR_PLOTSET); return;
+    case K_WINDOW: SwitchScreen(SCR_TBLSET); return;
+    case K_ZOOM: OpenFormat(); return;
+    case K_TRACE: OpenMenu(MENU_CALC); return;
+    case K_GRAPH:
+        if (LeaveFields() && ValidateYOrError()) {
+            sTblScroll = 0;
+            GoScreen(SCR_TABLE);
+        }
+        return;
+    case K_MODE:
+        if (LeaveFields()) GoScreen(SCR_HOME);
+        return;
+    case K_DEL:
+        sInsMode = !sInsMode;
+        RedrawChange();
+        return;
+    case K_ALPHA:
+        sAlphaLock = !sAlphaLock;
+        RedrawChange();
+        return;
+    case K_XTN: OpenMenu(MENU_LINK); return;
+    case K_STAT: OpenMenu(MENU_LIST); return;
+    case K_MATH: OpenMenu(MENU_TEST); return;
+    case K_APPS: OpenMenu(MENU_ANGLE); return;
+    case K_PRGM: OpenMenu(MENU_DRAW); return;
+    case K_VARS: OpenMenu(MENU_DISTR); return;
+    case K_XINV: OpenMenu(MENU_MATRIX); return;
+    case K_SIN: InsertText("asin("); break;
+    case K_COS: InsertText("acos("); break;
+    case K_TAN: InsertText("atan("); break;
+    case K_POW: InsertText("pi"); break;
+    case K_X2: InsertText("sqrt("); break;
+    case K_COMMA: InsertText("E"); break;
+    case K_LPAREN: InsertText("{"); break;
+    case K_RPAREN: InsertText("}"); break;
+    case K_DIV: InsertText("e"); break;
+    case K_LOG: InsertText("10^("); break;
+    case K_LN: InsertText("e^("); break;
+    case K_7: InsertText("u"); break;
+    case K_8: InsertText("v"); break;
+    case K_9: InsertText("w"); break;
+    case K_MUL: InsertText("["); break;
+    case K_4: InsertText("L4"); break;
+    case K_5: InsertText("L5"); break;
+    case K_6: InsertText("L6"); break;
+    case K_SUB: InsertText("]"); break;
+    case K_STO: OpenMenu(MENU_RCL); return;
+    case K_1: InsertText("L1"); break;
+    case K_2: InsertText("L2"); break;
+    case K_3: InsertText("L3"); break;
+    case K_ADD: OpenMenu(MENU_MEM); return;
+    case K_ON:
+        sOff = 1;
+        RedrawChange();
+        return;
+    case K_0: SwitchScreen(SCR_CATALOG); return;
+    case K_DOT: InsertText("i"); break;
+    case K_NEG: InsertText("Ans"); break;
+    case K_ENTER:
+        /* ENTRY: letzte Eingabe zurueckholen. Gibt es keine
+         * (haengender 2nd-Schalter, Johannes' ENTER-Fehler),
+         * wird die sichtbare Eingabe ausgewertet statt still
+         * nichts zu tun oder sie zu loeschen. */
+        if (!sLastExpr[0] && sScreen == SCR_HOME && sEdit[0]) {
+            EvalHome();
+            return;
+        }
+        GoScreen(SCR_HOME);
+        if (sLastExpr[0]) {
+            scopy(sEdit, sLastExpr, EXPRMAX);
+            sEditCur = slen(sEdit);
+        }
+        break;
+    case K_UP: ArrowKey(0); ArrowKey(0); return;
+    case K_DOWN: ArrowKey(1); ArrowKey(1); return;
+    case K_LEFT: ArrowKey(2); ArrowKey(2); return;
+    case K_RIGHT: ArrowKey(3); ArrowKey(3); return;
+    default:
+        RedrawChange();
+        return;
+    }
+    RedrawChange();
+}
+
+/* ALPHA-Belegung: Buchstabe der Taste einfuegen.
+ * Rueckgabe 0, wenn die Taste keine ALPHA-Belegung hat
+ * (ENTER, CLEAR, Pfeile, ON, MODE ...): Der Aufrufer fuehrt
+ * dann die normale Tastenfunktion aus, statt die Taste
+ * still zu schlucken (Johannes' ENTER-Fehler bei aktivem
+ * ALPHA/A-LOCK). Die Graph-Reihe wird hier NICHT mehr per
+ * PressKey aufgerufen: Mit A-LOCK rief PressKey wieder
+ * AlphaKey und das wieder PressKey - Endlosrekursion bis
+ * zum Stapelueberlauf (KR-07-Kandidat in 1.1). */
+static int
+AlphaKey(int key)
+{
+    const char *a;
+    if (key < 0 || key >= NKEYS) return 0;
+    a = tiKeys[key].alpha;
+    if (key >= K_YEQ && key <= K_GRAPH) return 0;
+    if (!a[0]) return 0;
+    if (seq_(a, "th")) {
+        InsertText("theta");
+    } else if (sScreen == SCR_CATALOG && a[0] >= 'A' && a[0] <= 'Z') {
+        int n = slen(sCatFilter);
+        if (n < 14) {
+            sCatFilter[n] = (char) (a[0] - 'A' + 'a');
+            sCatFilter[n + 1] = 0;
+            sCatSel = 0;
+        }
+    } else {
+        InsertText(a);
+    }
+    RedrawChange();
+    return 1;
+}
+
+/* Eine Rechner-Taste druecken (Maus oder Tastatur-Abbildung).
+ * 2nd/ALPHA sind Umschalter fuer die naechste Taste. */
+static void
+PressKey(int key)
+{
+    const char *ins;
+    EnsureFloat();
+    ClampState();
+    if (key < 0 || key >= NKEYS) return;
+    if (sOff) {
+        /* Aus-Zustand: jede Taste weckt, auch ENTER. */
+        sOff = 0;
+        sMod2nd = 0;
+        sModAlpha = 0;
+        RedrawChange();
+        return;
+    }
+    if (key == K_2ND) {
+        sMod2nd = !sMod2nd;
+        sModAlpha = 0;
+        RedrawChange();
+        return;
+    }
+    if (key == K_ALPHA && !sMod2nd) {
+        if (sAlphaLock) {
+            sAlphaLock = 0;
+            sModAlpha = 0;
+        } else {
+            sModAlpha = !sModAlpha;
+        }
+        RedrawChange();
+        return;
+    }
+    if (sMod2nd) {
+        sMod2nd = 0;
+        SecondKey(key);
+        return;
+    }
+    if (sModAlpha || sAlphaLock) {
+        /* ENTER/CLEAR/Pfeile/Graph-Reihe und alle Tasten
+         * ohne ALPHA-Buchstaben behalten ihre normale
+         * Funktion (AlphaKey meldet 0, dann geht es unten
+         * normal weiter). A-LOCK bleibt dabei an, der
+         * einmalige ALPHA-Schalter geht aus. */
+        int wasLock = sAlphaLock;
+        sModAlpha = 0;
+        if (AlphaKey(key)) return;
+        sAlphaLock = wasLock;
+    }
+    /* Fehleranzeige: nur ENTER/CLEAR/Pfeile/Ziffern 1,2 */
+    if (sErrShow) {
+        if (key == K_ENTER) EnterKey();
+        else if (key == K_CLEAR) ClearKey();
+        else if (key == K_UP) ArrowKey(0);
+        else if (key == K_DOWN) ArrowKey(1);
+        else if (key == K_1) { sErrSel = 0; EnterKey(); }
+        else if (key == K_2) { sErrSel = 1; EnterKey(); }
+        return;
+    }
+    /* Im Menue waehlen Ziffern direkt */
+    if (sScreen == SCR_MENU && key >= K_0 && key <= K_9) {
+        int idx = key == K_0 ? 9 : 0;
+        /* K_1..K_9 sind nicht zusammenhaengend in der Reihenfolge,
+         * darum ueber die Beschriftung gehen. */
+        idx = tiKeys[key].main[0] - '1';
+        if (key == K_0) idx = 9;
+        if (idx >= 0 && idx < sMenuN) MenuSelect(idx);
+        return;
+    }
+    switch (key) {
+    case K_YEQ: SwitchScreen(SCR_YEDIT); return;
+    case K_WINDOW: SwitchScreen(SCR_WINDOW); return;
+    case K_ZOOM: OpenMenu(MENU_ZOOM); return;
+    case K_TRACE:
+        if (LeaveFields() && ValidateYOrError()) {
+            GoScreen(SCR_GRAPH);
+            sTrace = 1;
+            if (!tiY[sTraceFunc][0]) {
+                int i;
+                for (i = 0; i < NYFUNC; i++)
+                    if (tiYOn[i] && tiY[i][0]) {
+                        sTraceFunc = i;
+                        break;
+                    }
+            }
+            sTraceX = (tiXmin + tiXmax) / 2;
+            sGraphMsg[0] = 0;
+            RedrawChange();
+        }
+        return;
+    case K_GRAPH:
+        if (LeaveFields() && ValidateYOrError()) {
+            GoScreen(SCR_GRAPH);
+            sTraceX = (tiXmin + tiXmax) / 2;
+            sCursorY = (tiYmin + tiYmax) / 2;
+            RedrawChange();
+        }
+        return;
+    case K_MODE: SwitchScreen(SCR_MODE); return;
+    case K_MATH: OpenMenu(MENU_MATH); return;
+    case K_APPS: OpenMenu(MENU_APPS); return;
+    case K_PRGM: OpenMenu(MENU_PRGM); return;
+    case K_VARS: OpenMenu(MENU_VARS); return;
+    case K_STAT: OpenMenu(MENU_STAT); return;
+    case K_CLEAR: ClearKey(); return;
+    case K_DEL:
+        if (sScreen == SCR_PRGM) {
+            GoScreen(SCR_PRGMEDIT);
+            return;
+        }
+        if (sScreen == SCR_CATALOG) {
+            int n = slen(sCatFilter);
+            if (n > 0) sCatFilter[n - 1] = 0;
+            sCatSel = 0;
+            RedrawChange();
+            return;
+        }
+        if (sScreen == SCR_LISTEDIT) {
+            /* Wert loeschen und Liste nachruecken */
+            int i;
+            if (sListRow < tiListLen[sListCol]) {
+                for (i = sListRow; i < tiListLen[sListCol] - 1; i++)
+                    tiList[sListCol][i] = tiList[sListCol][i + 1];
+                tiListLen[sListCol]--;
+            }
+            RedrawChange();
+            return;
+        }
+        DeleteAtCursor(1);
+        RedrawChange();
+        return;
+    case K_ENTER: EnterKey(); return;
+    case K_UP: ArrowKey(0); return;
+    case K_DOWN: ArrowKey(1); return;
+    case K_LEFT: ArrowKey(2); return;
+    case K_RIGHT: ArrowKey(3); return;
+    case K_ON:
+        if (sScreen != SCR_HOME) {
+            if (LeaveFields()) GoScreen(SCR_HOME);
+        } else {
+            RedrawChange();
+        }
+        return;
+    default:
+        break;
+    }
+    ins = NormalInsert(key);
+    if (ins) {
+        /* Im Graphen nur bei CALC-Abfrage tippen, sonst TRACE */
+        if (sScreen == SCR_GRAPH && !sCalcPrompt) {
+            RedrawChange();
+            return;
+        }
+        if (sScreen == SCR_MENU || sScreen == SCR_MODE
+            || sScreen == SCR_TABLE || sScreen == SCR_INFO
+            || sScreen == SCR_PRGM || sScreen == SCR_PRGMOUT
+            || sScreen == SCR_PLOTSET) {
+            RedrawChange();
+            return;
+        }
+        InsertText(ins);
+        if (sScreen == SCR_GRAPH && sCalcPrompt) {
+            sGraphMsg[0] = 0;
+            sappend(sGraphMsg,
+                    sCalcPrompt == ACT_CALC_VALUE ? "X="
+                    : sCalcStep == 0 ? "Lower=" : "Upper=", 64);
+            sappend(sGraphMsg, sEdit, 64);
+        }
+        RedrawChange();
+    }
+}
+
+/* ---------- Zeichenflaeche: Methoden ---------- */
+
+#pragma code_seg()
+
+@method GTiClass, MSG_VIS_RECALC_SIZE
+{
+    return MAKE_SIZE_DWORD(W, H);
+}
+
+@method GTiClass, MSG_VIS_DRAW
+{
+    EnsureFloat();
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    /* W/H kommen aus der Ansicht (NewSize), nicht aus den
+     * Inhaltsgrenzen (1.2): War der Inhalt hoeher als die
+     * sichtbare Ansicht (Startfenster 560 auf 600er Schirm),
+     * malte 1.1 die untersten Tasten ueber den Fensterrand,
+     * wo sie keine Maus-Klicks bekamen - ENTER tat nichts.
+     * Nur schrumpfen, wenn die Grenzen kleiner sind. */
+    if (pself->VI_bounds.R_right - orgX > 40
+        && pself->VI_bounds.R_right - orgX < W)
+        W = pself->VI_bounds.R_right - orgX;
+    if (pself->VI_bounds.R_bottom - orgY > 40
+        && pself->VI_bounds.R_bottom - orgY < H)
+        H = pself->VI_bounds.R_bottom - orgY;
+    curGs = gstate;
+    PaintStateReset();
+    GrSaveState(gstate);
+    GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    PaintBuffered();
+    GrRestoreState(gstate);
+    PaintStateReset();
+    curGs = NullHandle;
+}
+
+@method GTiClass, MSG_VIS_CLOSE
+{
+    @callsuper();
+    FreeBuffer();
+    /* Kein FloatExit (1.3): Der FP-Stapel gehoert der
+     * Math-Bibliothek und wird mit dem Thread beendet. */
+}
+
+@method GTiClass, MSG_TI_SET_COLORS
+{
+    /* Farbwechsel ist einer der drei Faelle fuer den
+     * vollen Neuaufbau (Start, Groesse, Farben). */
+    sRgb = (selection == COL_RGB);
+    RedrawScene();
+    @send GView::MSG_META_GRAB_FOCUS_EXCL();
+}
+
+@method GTiClass, MSG_TI_FULLSCREEN
+{
+    Fullscreen();
+}
+
+/* Tastatur des Computers auf Rechner-Tasten abbilden:
+ * Ziffern und Operatoren direkt, Enter/Backspace/Esc/Pfeile,
+ * F1-F5 = Graph-Reihe, F11 Vollbild, Strg+Z/Y Undo/Redo,
+ * Buchstaben als Variablen bzw. Funktionstext. */
+@method GTiClass, MSG_TI_KEY
+{
+    byte lo = (byte) character;
+    Boolean ctrl = ((character >> 8) == CS_CONTROL);
+    Boolean first = (flags & CF_FIRST_PRESS) != 0;
+    Boolean rel = (flags & CF_RELEASE) != 0;
+    char buf[2];
+    EnsureFloat();
+    ClampState();
+
+    if (rel) return;
+    /* Enter auch als ASCII CR/LF annehmen (Nummernblock und
+     * manche Tastaturtreiber melden ihn so statt VC_ENTER)
+     * und nie am CF_FIRST_PRESS scheitern lassen: ENTER muss
+     * immer auswerten oder einen Fehler zeigen (1.2). */
+    if (lo == 13 || lo == 10) {
+        PressKey(K_ENTER);
+        return;
+    }
+    if (ctrl) {
+        switch (lo) {
+        case VC_ENTER: PressKey(K_ENTER); return;
+        case VC_ESCAPE: PressKey(K_CLEAR); return;
+        case VC_UP: ArrowKey(0); return;
+        case VC_DOWN: ArrowKey(1); return;
+        case VC_LEFT: ArrowKey(2); return;
+        case VC_RIGHT: ArrowKey(3); return;
+        case VC_F1: if (first) PressKey(K_YEQ); return;
+        case VC_F1 + 1: if (first) PressKey(K_WINDOW); return;
+        case VC_F1 + 2: if (first) PressKey(K_ZOOM); return;
+        case VC_F1 + 3: if (first) PressKey(K_TRACE); return;
+        case VC_F1 + 4: if (first) PressKey(K_GRAPH); return;
+        case VC_F11: if (first) Fullscreen(); return;
+        case VC_BACKSPACE: PressKey(K_DEL); return;
+        default: break;
+        }
+        /* Strg+Z / Strg+Y: Undo/Redo der Home-Eingabe */
+        if ((state & SS_LCTRL) || (state & SS_RCTRL)) {
+            if (lo == 'z' || lo == 'Z') {
+                if (sUndoN > 0) {
+                    if (sRedoN < 8)
+                        scopy(sRedo[sRedoN++], sEdit, EXPRMAX);
+                    scopy(sEdit, sUndo[--sUndoN], EXPRMAX);
+                    sEditCur = slen(sEdit);
+                    GoScreen(SCR_HOME);
+                }
+                return;
+            }
+            if (lo == 'y' || lo == 'Y') {
+                if (sRedoN > 0) {
+                    if (sUndoN < 8)
+                        scopy(sUndo[sUndoN++], sEdit, EXPRMAX);
+                    scopy(sEdit, sRedo[--sRedoN], EXPRMAX);
+                    sEditCur = slen(sEdit);
+                    GoScreen(SCR_HOME);
+                }
+                return;
+            }
+        }
+        @send GContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
+        return;
+    }
+    /* Aus-Zustand und Fehleranzeige gelten auch fuer die
+     * Computer-Tastatur (1.2): In 1.1 tippte man im Dunkeln
+     * bzw. hinter der Fehlermeldung weiter in den Ausdruck,
+     * und das folgende ENTER wirkte dann wirkungslos, weil
+     * es nur weckte bzw. den Fehler schloss. Jetzt weckt
+     * die erste Taste nur, und hinter einem Fehler gehen
+     * nur ENTER/CLEAR/Pfeile/1/2 (oben bzw. unten). */
+    if (sOff) {
+        PressKey(K_ON);
+        return;
+    }
+    if (sErrShow) {
+        if (lo == '1') PressKey(K_1);
+        else if (lo == '2') PressKey(K_2);
+        return;
+    }
+    if (!first && !(lo >= '0' && lo <= '9')) {
+        /* Wiederholung nur bei Ziffern und Pfeilen (oben) */
+        if (lo != '.' && lo != '+' && lo != '-') return;
+    }
+    /* Tippen auf der Computer-Tastatur verbraucht einen
+     * einmaligen 2nd-/ALPHA-Schalter der Maus-Tastatur,
+     * statt ihn fuer das folgende ENTER stehen zu lassen
+     * (dort wurde er sonst zu ENTRY bzw. geschluckt).
+     * A-LOCK bleibt an; Buchstaben tippen normal. */
+    if (sMod2nd || sModAlpha) {
+        sMod2nd = 0;
+        sModAlpha = 0;
+    }
+    if (lo >= '0' && lo <= '9') {
+        buf[0] = (char) lo; buf[1] = 0;
+        if (sScreen == SCR_MENU) {
+            int idx = lo == '0' ? 9 : lo - '1';
+            if (idx < sMenuN) MenuSelect(idx);
+            return;
+        }
+        if (sScreen == SCR_GRAPH && !sCalcPrompt) return;
+        InsertText(buf);
+        RedrawChange();
+        return;
+    }
+    switch (lo) {
+    case '+': case '-': case '*': case '/': case '^':
+    case '(': case ')': case ',': case '.': case '=':
+    case '<': case '>': case '!': case '%': case '{':
+    case '}': case '[': case ']': case '"': case ':':
+    case '?': case ' ':
+        buf[0] = (char) lo; buf[1] = 0;
+        if (sScreen == SCR_GRAPH && !sCalcPrompt) return;
+        InsertText(buf);
+        RedrawChange();
+        return;
+    default:
+        break;
+    }
+    if ((lo >= 'A' && lo <= 'Z') || (lo >= 'a' && lo <= 'z')) {
+        if (sScreen == SCR_CATALOG) {
+            int n = slen(sCatFilter);
+            if (n < 14) {
+                sCatFilter[n] = lo >= 'A' && lo <= 'Z'
+                              ? (char) (lo - 'A' + 'a') : (char) lo;
+                sCatFilter[n + 1] = 0;
+                sCatSel = 0;
+            }
+            RedrawChange();
+            return;
+        }
+        if (sScreen == SCR_GRAPH && !sCalcPrompt) return;
+        buf[0] = (char) lo; buf[1] = 0;
+        InsertText(buf);
+        RedrawChange();
+        return;
+    }
+    @send GContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
+}
+
+/* Maus: Taste unter dem Zeiger druecken (mit Druck-Feedback),
+ * Loslassen loest die Markierung. */
+@method GTiClass, MSG_META_START_SELECT
+{
+    sword x = (sword) xPosition - pself->VI_bounds.R_left;
+    sword y = (sword) yPosition - pself->VI_bounds.R_top;
+    sword bl, bt, br, bb;
+    int key;
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    retVal->flags = MRF_PROCESSED;
+    EnsureFloat();
+    @send GView::MSG_META_GRAB_FOCUS_EXCL();
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    key = KeyAt(x, y, bl, bt, br, bb);
+    if (key >= 0) {
+        sPressed = key;
+        @call self::MSG_VIS_GRAB_MOUSE();
+        /* PressKey aktualisiert am Ende nur Display-
+         * Ausschnitt und diese eine Taste (Druck-Feedback,
+         * weil sPressed gesetzt ist). */
+        PressKey(key);
+    }
+}
+
+@method GTiClass, MSG_META_PTR
+{
+    retVal->flags = MRF_PROCESSED;
+}
+
+@method GTiClass, MSG_META_END_SELECT
+{
+    retVal->flags = MRF_PROCESSED;
+    if (sPressed >= 0) {
+        sPressed = -1;
+        @call self::MSG_VIS_RELEASE_MOUSE();
+        /* Nach dem Loslassen (Grab ist weg) nur die eine
+         * Taste wieder normal zeichnen - in 1.0 wurde hier
+         * der Cache verworfen und alles neu aufgebaut. */
+        RedrawChange();
+    }
+}

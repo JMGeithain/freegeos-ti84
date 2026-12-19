@@ -1,0 +1,637 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Ti84 1.7 fuer FreeGEOS
+ *  DATEI:     tsoft.goh - eigene Soft-Float-Arithmetik (nur Integer)
+ *
+ *  Warum gibt es diese Datei? Auf Johannes' System hat Ti84
+ *  noch nie richtig gerechnet: 1.2 gab immer ERR:OVERFLOW,
+ *  1.3 bis 1.5 gaben 1+1 = 0 (der obere Bogen im 1.3-
+ *  Screenshot war die abgeschnittene 0, nicht die 2 - das
+ *  hat Johannes am 19.12.2026 klargestellt). In Basebox
+ *  rechnen alle Versionen korrekt.
+ *
+ *  Der Grund liegt im Rechenweg: Der Watcom-Compiler macht
+ *  aus double-Operatoren (+, -, *, /, Vergleiche) Aufrufe
+ *  der Stubs __FDA, __FDS, __FDM, __FDD, __FDC (und __ED*
+ *  fuer Operanden im ES-Segment). Diese Stubs stehen in der
+ *  watcomc-Library und legen die Operanden auf den Float-
+ *  Stapel der Math-Library (FloatIEEE64ToGeos80, FloatAdd,
+ *  FloatGeos80ToIEEE64 in Library/Math/Compiler/WatcomC/
+ *  watcomc.asm). Damit haengt jede Rechnung am Coprozessor-
+ *  Pfad des Zielsystems: Math-Library, INTX87-Hardware-
+ *  Library, [math] coprocessor= in der GEOS.INI und der
+ *  watcomc-Version der Installation. Auf Johannes' System
+ *  liefert dieser Weg 0 bzw. frueher einen falschen
+ *  Ueberlauf, in Basebox (aktuelle Libraries, emulierte
+ *  FPU) stimmt er.
+ *
+ *  Darum bringt Ti84 die Stubs selbst mit (tsoft.asm,
+ *  seit 1.7 auch public deklariert - in 1.6 fehlte das,
+ *  der Glue-Linker band die Referenzen still an die
+ *  watcomc-Library und diese Arithmetik lief gar nicht)
+ *  und rechnet double hier rein ganzzahlig nach IEEE 754:
+ *  kein Coprozessor, kein Float-Stapel, keine Math-Library,
+ *  keine watcomc-Library im Rechenweg. 1+1 ist damit auf
+ *  jedem System 2, egal wie die FPU-Konfiguration aussieht.
+ *  Der Pruefstand in test/ vergleicht diese Arithmetik auf
+ *  dem Host Bit fuer Bit mit der nativen double-Arithmetik
+ *  (auch Zufalls-Bitmustern), damit sie nicht nur fuer
+ *  1+1 stimmt, sondern fuer sin/cos, Graphen und Statistik.
+ *
+ *  Darstellung: TiDbl sind die 8 Byte eines IEEE-754-double
+ *  als vier Worte, w[0] ist das niederwertigste Wort, w[3]
+ *  enthaelt Vorzeichen und Exponent. Intern wird mit
+ *  64-Bit-Ganzzahlen aus zwei 32-Bit-Haelften gerechnet
+ *  (TiU64), weil der 16-Bit-Watcom kein 64-Bit-Integer
+ *  kennt. Gerundet wird auf die naechste darstellbare Zahl,
+ *  bei Gleichstand auf die gerade Mantisse (IEEE-Standard).
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+#ifndef TSOFT_GOH
+#define TSOFT_GOH
+
+/* Ein double als vier Worte (w[0] niederwertigstes). */
+typedef struct {
+    word w[4];
+} TiDbl;
+
+/* 64-Bit-Ganzzahl aus zwei 32-Bit-Haelften. */
+typedef struct {
+    dword lo;
+    dword hi;
+} TiU64;
+
+#define TI_MASK32 0xFFFFFFFFUL
+
+TiU64
+TiU64Make(dword lo, dword hi)
+{
+    TiU64 r;
+    r.lo = lo & TI_MASK32;
+    r.hi = hi & TI_MASK32;
+    return r;
+}
+
+int
+TiU64IsZero(TiU64 a)
+{
+    return a.lo == 0 && a.hi == 0;
+}
+
+int
+TiU64Cmp(TiU64 a, TiU64 b)
+{
+    if (a.hi != b.hi) return a.hi > b.hi ? 1 : -1;
+    if (a.lo != b.lo) return a.lo > b.lo ? 1 : -1;
+    return 0;
+}
+
+TiU64
+TiU64Add(TiU64 a, TiU64 b)
+{
+    TiU64 r;
+    dword lo = (a.lo + b.lo) & TI_MASK32;
+    dword carry = (lo < a.lo) ? 1 : 0;
+    r.lo = lo;
+    r.hi = (a.hi + b.hi + carry) & TI_MASK32;
+    return r;
+}
+
+/* a - b, nur fuer a >= b aufrufen. */
+TiU64
+TiU64Sub(TiU64 a, TiU64 b)
+{
+    TiU64 r;
+    dword borrow = (a.lo < b.lo) ? 1 : 0;
+    r.lo = (a.lo - b.lo) & TI_MASK32;
+    r.hi = (a.hi - b.hi - borrow) & TI_MASK32;
+    return r;
+}
+
+TiU64
+TiU64Shl(TiU64 a, int n)
+{
+    if (n <= 0) return a;
+    if (n >= 64) return TiU64Make(0, 0);
+    if (n >= 32) return TiU64Make(0, (a.lo << (n - 32)) & TI_MASK32);
+    return TiU64Make((a.lo << n) & TI_MASK32,
+                     ((a.hi << n) | (a.lo >> (32 - n))) & TI_MASK32);
+}
+
+/* Rechts schieben; *sticky meldet, ob dabei Bits verloren
+ * gingen (fuer die Rundung wichtig). */
+TiU64
+TiU64Shr(TiU64 a, int n, int *sticky)
+{
+    TiU64 r;
+    if (n <= 0) return a;
+    if (n >= 64) {
+        if (sticky && !TiU64IsZero(a)) *sticky = 1;
+        return TiU64Make(0, 0);
+    }
+    if (sticky) {
+        dword lost;
+        if (n >= 32) lost = a.lo | ((a.hi << (64 - n)) & TI_MASK32);
+        else lost = a.lo & ((1UL << n) - 1);
+        if (lost) *sticky = 1;
+    }
+    if (n >= 32) {
+        r = TiU64Make(a.hi >> (n - 32), 0);
+    } else {
+        r = TiU64Make(((a.lo >> n) | (a.hi << (32 - n))) & TI_MASK32,
+                      a.hi >> n);
+    }
+    return r;
+}
+
+int
+TiU64BitLen(TiU64 a)
+{
+    dword v;
+    int n = 0;
+    if (a.hi) { v = a.hi; n = 32; }
+    else v = a.lo;
+    while (v) { n++; v >>= 1; }
+    return n;
+}
+
+/* 32x32 -> 64 Bit ueber 16-Bit-Teile, damit kein Zwischenergebnis
+ * breiter als 32 Bit wird. */
+TiU64
+TiMul32(dword a, dword b)
+{
+    dword a0 = a & 0xFFFF, a1 = a >> 16;
+    dword b0 = b & 0xFFFF, b1 = b >> 16;
+    dword p0 = a0 * b0;
+    dword p1 = a0 * b1;
+    dword p2 = a1 * b0;
+    dword p3 = a1 * b1;
+    dword mid = ((p0 >> 16) + (p1 & 0xFFFF) + (p2 & 0xFFFF)) & TI_MASK32;
+    TiU64 r;
+    r.lo = ((mid << 16) | (p0 & 0xFFFF)) & TI_MASK32;
+    r.hi = (p3 + (p1 >> 16) + (p2 >> 16) + (mid >> 16)) & TI_MASK32;
+    return r;
+}
+
+/* 64x64 -> 128 Bit als vier Worte (w[0] niederwertigstes).
+ * Gebraucht fuer die Mantissen-Multiplikation (53x53 Bit). */
+void
+TiMul64(TiU64 a, TiU64 b, dword out[4])
+{
+    TiU64 p0 = TiMul32(a.lo, b.lo);
+    TiU64 p1 = TiMul32(a.lo, b.hi);
+    TiU64 p2 = TiMul32(a.hi, b.lo);
+    TiU64 p3 = TiMul32(a.hi, b.hi);
+    dword carry;
+    out[0] = p0.lo;
+    /* out[1] = p0.hi + p1.lo + p2.lo, Uebertrag merken */
+    {
+        dword s = (p0.hi + p1.lo) & TI_MASK32;
+        carry = (s < p0.hi) ? 1 : 0;
+        out[1] = (s + p2.lo) & TI_MASK32;
+        if (out[1] < s) carry++;
+    }
+    /* out[2] = p1.hi + p2.hi + p3.lo + carry */
+    {
+        dword s = (p1.hi + p2.hi) & TI_MASK32;
+        dword c2 = (s < p1.hi) ? 1 : 0;
+        s = (s + p3.lo) & TI_MASK32;
+        if (s < p3.lo) c2++;
+        out[2] = (s + carry) & TI_MASK32;
+        if (out[2] < s) c2++;
+        carry = c2;
+    }
+    out[3] = (p3.hi + carry) & TI_MASK32;
+}
+
+/* Zerlegte Zahl: Wert = mant * 2^exp, mant mit hoechstem Bit
+ * an Position 52 (53 Bit Mantisse) oder 0. kind: 0 = normal/
+ * subnormal/Null, 1 = unendlich, 2 = NaN. */
+typedef struct {
+    int sign;
+    int kind;
+    int exp;
+    TiU64 mant;
+} TiParts;
+
+TiParts
+TiUnpack(TiDbl a)
+{
+    TiParts p;
+    int e = (a.w[3] >> 4) & 0x7FF;
+    p.sign = (a.w[3] & 0x8000) ? 1 : 0;
+    p.mant = TiU64Make(((dword) a.w[1] << 16) | a.w[0],
+                       (((dword) (a.w[3] & 0x000F)) << 16) | a.w[2]);
+    if (e == 0x7FF) {
+        p.kind = TiU64IsZero(p.mant) ? 1 : 2;
+        p.exp = 0;
+    } else if (e == 0) {
+        /* Subnormal oder Null: kein implizites Bit, Exponent
+         * wie bei der kleinsten normalen Zahl. */
+        p.kind = 0;
+        p.exp = -1022 - 52;
+        if (!TiU64IsZero(p.mant)) {
+            int bl = TiU64BitLen(p.mant);
+            p.mant = TiU64Shl(p.mant, 53 - bl);
+            p.exp -= (53 - bl);
+        }
+    } else {
+        p.kind = 0;
+        p.exp = e - 1023 - 52;
+        p.mant.hi |= 0x00100000UL;    /* implizites Bit 52 */
+    }
+    return p;
+}
+
+TiDbl
+TiMakeSpecial(int sign, int kind)
+{
+    TiDbl r;
+    r.w[0] = 0; r.w[1] = 0; r.w[2] = 0;
+    r.w[3] = (word) ((sign ? 0x8000 : 0) | 0x7FF0);
+    if (kind == 2) r.w[2] = 0x8000;   /* ruhiges NaN */
+    return r;
+}
+
+TiDbl
+TiMakeZero(int sign)
+{
+    TiDbl r;
+    r.w[0] = 0; r.w[1] = 0; r.w[2] = 0;
+    r.w[3] = sign ? 0x8000 : 0;
+    return r;
+}
+
+/* Mantisse um drop Bit rechts schieben und dabei einmal
+ * korrekt runden (naechste Zahl, Gleichstand gerade).
+ * sticky heisst: Unterhalb der Mantisse stand noch etwas
+ * ungleich Null. */
+TiU64
+TiShrRound(TiU64 mant, int drop, int sticky)
+{
+    TiU64 kept;
+    int guard, rest;
+    if (drop <= 0) return TiU64Shl(mant, -drop);
+    if (drop > 64) return TiU64Make(0, 0);
+    kept = TiU64Shr(mant, drop, (int *) 0);
+    /* Guard-Bit: hoechstes herausgeschobenes Bit. */
+    {
+        TiU64 g = TiU64Shr(mant, drop - 1, (int *) 0);
+        guard = (int) (g.lo & 1);
+    }
+    /* Rest: alles unter dem Guard-Bit, plus sticky. */
+    rest = sticky;
+    if (drop > 1) {
+        int n = drop - 1;
+        if (n >= 32) {
+            if (mant.lo) rest = 1;
+            if (n > 32 && (mant.hi & ((1UL << (n - 32)) - 1))) rest = 1;
+        } else {
+            if (mant.lo & ((1UL << n) - 1)) rest = 1;
+        }
+    }
+    if (guard && (rest || (kept.lo & 1)))
+        kept = TiU64Add(kept, TiU64Make(1, 0));
+    return kept;
+}
+
+/* Wert sign * mant * 2^exp (mant beliebig breit, sticky =
+ * es gab darunter noch Bits ungleich Null) als double
+ * verpacken, mit IEEE-Rundung (naechste, Gleichstand gerade).
+ * Wichtig: nur einmal runden, auch im subnormalen Bereich -
+ * erst auf 53 Bit und dann noch einmal in den subnormalen
+ * Bereich zu runden gaebe Fehler von 1 ulp. */
+TiDbl
+TiPack(int sign, TiU64 mant, int exp, int sticky)
+{
+    TiDbl r;
+    int bl, e;
+    if (TiU64IsZero(mant)) return TiMakeZero(sign);
+    bl = TiU64BitLen(mant);
+    /* Exponent der normalisierten Form (Bias 1023): Die
+     * hoechste Mantissenstelle hat den Wert 2^(exp+bl-1). */
+    e = exp + bl - 1 + 1023;
+    if (e >= 0x7FF) {
+        /* Kann durch Abrunden noch endlich werden, wenn die
+         * Mantisse nur knapp ueber der Grenze liegt: erst
+         * auf 53 Bit runden und dann entscheiden. */
+        TiU64 m53 = TiShrRound(mant, bl - 53, sticky);
+        if (TiU64BitLen(m53) > 53) return TiMakeSpecial(sign, 1);
+        if (e > 0x7FF) return TiMakeSpecial(sign, 1);
+        mant = m53;
+        exp += bl - 53;
+        bl = 53;
+        e = exp + 52 + 1023;
+        if (e >= 0x7FF) return TiMakeSpecial(sign, 1);
+    } else if (e <= 0) {
+        /* Subnormal oder Null: Das Mantissenfeld ist
+         * Wert / 2^-1074, also mant um -(exp+1074) Bit
+         * rechts geschoben, einmal gerundet. */
+        int drop = -(exp + 1074);
+        TiU64 field = TiShrRound(mant, drop, sticky);
+        if (TiU64IsZero(field)) return TiMakeZero(sign);
+        if (TiU64BitLen(field) > 52) {
+            /* Durch Rundung kleinste normale Zahl geworden. */
+            r.w[0] = (word) field.lo;
+            r.w[1] = (word) (field.lo >> 16);
+            r.w[2] = (word) field.hi;
+            r.w[3] = (word) ((sign ? 0x8000 : 0) | 0x0010 |
+                             ((field.hi >> 16) & 0x000F));
+            return r;
+        }
+        r.w[0] = (word) field.lo;
+        r.w[1] = (word) (field.lo >> 16);
+        r.w[2] = (word) field.hi;
+        r.w[3] = (word) ((sign ? 0x8000 : 0) |
+                         ((field.hi >> 16) & 0x000F));
+        return r;
+    }
+    /* Normaler Bereich: auf 53 Bit Mantisse runden. */
+    if (bl > 53) {
+        mant = TiShrRound(mant, bl - 53, sticky);
+        exp += bl - 53;
+        if (TiU64BitLen(mant) > 53) {
+            mant = TiU64Shr(mant, 1, (int *) 0);
+            exp += 1;
+        }
+    } else if (bl < 53) {
+        mant = TiU64Shl(mant, 53 - bl);
+        exp -= (53 - bl);
+    }
+    e = exp + 52 + 1023;
+    if (e >= 0x7FF) return TiMakeSpecial(sign, 1);
+    mant.hi &= 0x000FFFFFUL;          /* implizites Bit weg */
+    r.w[0] = (word) mant.lo;
+    r.w[1] = (word) (mant.lo >> 16);
+    r.w[2] = (word) mant.hi;
+    r.w[3] = (word) ((sign ? 0x8000 : 0) | (e << 4) |
+                     (mant.hi >> 16));
+    return r;
+}
+
+/* Addition/Subtraktion: sub=1 heisst a - b. */
+TiDbl
+TiSoftAddSub(TiDbl a, TiDbl b, int sub)
+{
+    TiParts pa = TiUnpack(a);
+    TiParts pb = TiUnpack(b);
+    int bsign = pb.sign ^ (sub ? 1 : 0);
+    TiU64 ma, mb;
+    int ea, eb, sticky = 0;
+    if (pa.kind == 2 || pb.kind == 2) return TiMakeSpecial(0, 2);
+    if (pa.kind == 1 || pb.kind == 1) {
+        if (pa.kind == 1 && pb.kind == 1 && pa.sign != bsign)
+            return TiMakeSpecial(0, 2);
+        return TiMakeSpecial(pa.kind == 1 ? pa.sign : bsign, 1);
+    }
+    if (TiU64IsZero(pa.mant) && TiU64IsZero(pb.mant)) {
+        /* (+0)+(-0) = +0, (-0)+(-0) = -0 (Rundung zur naechsten) */
+        return TiMakeZero(pa.sign && bsign);
+    }
+    if (TiU64IsZero(pa.mant)) {
+        pb.sign = bsign;
+        return TiPack(bsign, pb.mant, pb.exp, 0);
+    }
+    if (TiU64IsZero(pb.mant)) return TiPack(pa.sign, pa.mant, pa.exp, 0);
+    /* Exponenten angleichen: kleinere Mantisse rechts
+     * schieben, verlorene Bits als sticky merken. Vorher
+     * beide Mantissen um 8 Bit nach links, damit Platz fuer
+     * Guard-Bits ist. */
+    ma = TiU64Shl(pa.mant, 8);
+    mb = TiU64Shl(pb.mant, 8);
+    ea = pa.exp - 8;
+    eb = pb.exp - 8;
+    if (ea > eb) {
+        mb = TiU64Shr(mb, ea - eb, &sticky);
+        eb = ea;
+    } else if (eb > ea) {
+        ma = TiU64Shr(ma, eb - ea, &sticky);
+        ea = eb;
+    }
+    if (pa.sign == bsign) {
+        TiU64 m = TiU64Add(ma, mb);
+        return TiPack(pa.sign, m, ea, sticky);
+    }
+    /* Verschiedene Vorzeichen: Betrag des groesseren minus
+     * Betrag des kleineren. Das sticky-Bit gehoert zum
+     * kleineren Operanden und macht das Ergebnis betrags-
+     * maessig einen Hauch kleiner: als Abzug von 1 in der
+     * letzten Stelle plus sticky weitergeben. */
+    {
+        int cmp = TiU64Cmp(ma, mb);
+        TiU64 m;
+        int sign;
+        if (cmp == 0) {
+            if (sticky) {
+                /* Nicht exakt Null: winziger Rest mit dem
+                 * Vorzeichen des groesseren Exponenten. */
+                return TiPack(pa.exp > pb.exp ? pa.sign : bsign,
+                              TiU64Make(1, 0), ea - 8, 0);
+            }
+            return TiMakeZero(0);
+        }
+        if (cmp > 0) { m = TiU64Sub(ma, mb); sign = pa.sign; }
+        else         { m = TiU64Sub(mb, ma); sign = bsign; }
+        if (sticky && !TiU64IsZero(m)) {
+            m = TiU64Sub(m, TiU64Make(1, 0));
+            return TiPack(sign, m, ea, 1);
+        }
+        return TiPack(sign, m, ea, 0);
+    }
+}
+
+TiDbl
+TiSoftMul(TiDbl a, TiDbl b)
+{
+    TiParts pa = TiUnpack(a);
+    TiParts pb = TiUnpack(b);
+    int sign = pa.sign ^ pb.sign;
+    dword prod[4];
+    TiU64 mant;
+    int sticky = 0;
+    if (pa.kind == 2 || pb.kind == 2) return TiMakeSpecial(0, 2);
+    if (pa.kind == 1 || pb.kind == 1) {
+        /* Unendlich mal Null ist NaN, unendlich mal Zahl
+         * ist unendlich. Die Mantisse von Unendlich ist
+         * selbst Null, darum hier die Art pruefen. */
+        if ((pa.kind == 1 && pb.kind == 0 && TiU64IsZero(pb.mant)) ||
+            (pb.kind == 1 && pa.kind == 0 && TiU64IsZero(pa.mant)))
+            return TiMakeSpecial(0, 2);
+        return TiMakeSpecial(sign, 1);
+    }
+    if (TiU64IsZero(pa.mant) || TiU64IsZero(pb.mant))
+        return TiMakeZero(sign);
+    TiMul64(pa.mant, pb.mant, prod);
+    /* Produkt ist 106 Bit: um 42 Bit rechts schieben gibt
+     * eine 64-Bit-Mantisse, die unteren 42 Bit sind sticky.
+     * (Nur die oberen Worte zu nehmen wuerde 11 Bit
+     * Genauigkeit verschenken.) */
+    mant = TiU64Make(((prod[1] >> 10) | (prod[2] << 22)) & TI_MASK32,
+                     ((prod[2] >> 10) | (prod[3] << 22)) & TI_MASK32);
+    if (prod[0] || (prod[1] & 0x3FF)) sticky = 1;
+    /* Wert = prod * 2^(ea+eb), prod = mant * 2^42 + Rest */
+    return TiPack(sign, mant, pa.exp + pb.exp + 42, sticky);
+}
+
+TiDbl
+TiSoftDiv(TiDbl a, TiDbl b)
+{
+    TiParts pa = TiUnpack(a);
+    TiParts pb = TiUnpack(b);
+    int sign = pa.sign ^ pb.sign;
+    TiU64 num, den, quo, rem;
+    int i, sticky;
+    if (pa.kind == 2 || pb.kind == 2) return TiMakeSpecial(0, 2);
+    if (pa.kind == 1 && pb.kind == 1) return TiMakeSpecial(0, 2);
+    if (pa.kind == 1) return TiMakeSpecial(sign, 1);
+    if (pb.kind == 1) return TiMakeZero(sign);
+    if (TiU64IsZero(pb.mant)) {
+        if (TiU64IsZero(pa.mant)) return TiMakeSpecial(0, 2);
+        return TiMakeSpecial(sign, 1);
+    }
+    if (TiU64IsZero(pa.mant)) return TiMakeZero(sign);
+    /* Quotient bitweise als Schuldivision: Wir rechnen
+     * quo = (num << 63) / den. num und den sind 53-Bit-
+     * Mantissen, ihr Verhaeltnis liegt zwischen 0.5 und 2,
+     * also hat quo 63 bis 64 Bit - genug fuer TiPack, das
+     * auf 53 Bit rundet; der Rest wird sticky. */
+    num = pa.mant;
+    den = pb.mant;
+    quo = TiU64Make(0, 0);
+    rem = TiU64Make(0, 0);
+    for (i = 115; i >= 0; i--) {
+        int bit = 0;
+        if (i >= 63) {
+            int k = i - 63;
+            bit = (k >= 32) ? (int) ((num.hi >> (k - 32)) & 1)
+                            : (int) ((num.lo >> k) & 1);
+        }
+        rem = TiU64Shl(rem, 1);
+        if (bit) rem.lo |= 1;
+        if (TiU64Cmp(rem, den) >= 0) {
+            rem = TiU64Sub(rem, den);
+            /* i ist hier immer kleiner als 64, weil num
+             * kleiner als 2*den ist. */
+            if (i >= 32) quo.hi |= (1UL << (i - 32));
+            else quo.lo |= (1UL << i);
+        }
+    }
+    sticky = !TiU64IsZero(rem);
+    /* Wert = quo * 2^(ea-eb-63) plus Rest-Anteil. */
+    return TiPack(sign, quo, pa.exp - pb.exp - 63, sticky);
+}
+
+/* Vergleich wie __FDC: 1 wenn a > b, -1 wenn a < b, 0 wenn
+ * gleich. Bei NaN liefert er 1, damit x != x wahr wird
+ * (der Compiler prueft != als Ergebnis != 0); x < x bleibt
+ * falsch, x == x falsch. Nur x > x wird bei NaN wahr -
+ * darauf verlaesst sich der Rechenkern nicht. */
+int
+TiSoftCmp(TiDbl a, TiDbl b)
+{
+    TiParts pa = TiUnpack(a);
+    TiParts pb = TiUnpack(b);
+    int cmp;
+    if (pa.kind == 2 || pb.kind == 2) return 1;
+    if (TiU64IsZero(pa.mant) && pa.kind == 0 &&
+        TiU64IsZero(pb.mant) && pb.kind == 0)
+        return 0;                       /* +0 == -0 */
+    if (pa.sign != pb.sign) return pa.sign ? -1 : 1;
+    /* Gleiches Vorzeichen: Betrag vergleichen. Unendlich
+     * ist groesser als jede endliche Zahl. */
+    if (pa.kind == 1 || pb.kind == 1) {
+        if (pa.kind == pb.kind) cmp = 0;
+        else cmp = (pa.kind == 1) ? 1 : -1;
+    } else if (pa.exp != pb.exp) {
+        cmp = (pa.exp > pb.exp) ? 1 : -1;
+        if (TiU64IsZero(pa.mant)) cmp = -1;
+        if (TiU64IsZero(pb.mant)) cmp = 1;
+    } else {
+        cmp = TiU64Cmp(pa.mant, pb.mant);
+    }
+    return pa.sign ? -cmp : cmp;
+}
+
+TiDbl
+TiSoftNeg(TiDbl a)
+{
+    a.w[3] ^= 0x8000;
+    return a;
+}
+
+/* Vorzeichenbehaftete 32-Bit-Ganzzahl -> double (__I4FD). */
+TiDbl
+TiSoftFromI32(long v)
+{
+    dword mag;
+    int sign = 0;
+    if (v < 0) {
+        sign = 1;
+        mag = (dword) (-(v + 1)) + 1;
+    } else {
+        mag = (dword) v;
+    }
+    return TiPack(sign, TiU64Make(mag, 0), 0, 0);
+}
+
+/* Vorzeichenlose 32-Bit-Ganzzahl -> double (__U4FD). */
+TiDbl
+TiSoftFromU32(dword v)
+{
+    return TiPack(0, TiU64Make(v & TI_MASK32, 0), 0, 0);
+}
+
+/* double -> vorzeichenbehaftete 32-Bit-Ganzzahl, abgeschnitten
+ * (__FDI4). Ausserhalb des Bereichs wird gesaettigt, NaN gibt 0;
+ * der Rechenkern castet nur Werte, die er vorher begrenzt hat. */
+long
+TiSoftToI32(TiDbl a)
+{
+    TiParts p = TiUnpack(a);
+    TiU64 m;
+    int shift;
+    if (p.kind == 2) return 0;
+    if (p.kind == 1) return p.sign ? (-2147483647L - 1) : 2147483647L;
+    if (TiU64IsZero(p.mant)) return 0;
+    /* Wert = mant * 2^exp; Ganzzahlanteil ist mant um
+     * -exp rechts geschoben (exp ist hier negativ). */
+    shift = -p.exp;
+    if (shift < 0) {
+        /* Betrag mindestens 2^53: weit ausserhalb. */
+        return p.sign ? (-2147483647L - 1) : 2147483647L;
+    }
+    m = TiU64Shr(p.mant, shift, (int *) 0);
+    if (m.hi || m.lo > 0x80000000UL)
+        return p.sign ? (-2147483647L - 1) : 2147483647L;
+    if (p.sign) {
+        if (m.lo == 0x80000000UL) return -2147483647L - 1;
+        return -(long) m.lo;
+    }
+    if (m.lo > 0x7FFFFFFFUL) return 2147483647L;
+    return (long) m.lo;
+}
+
+/* double -> vorzeichenlose 32-Bit-Ganzzahl, abgeschnitten
+ * (__FDU4). Negative Werte und NaN geben 0, zu grosse
+ * werden gesaettigt. */
+dword
+TiSoftToU32(TiDbl a)
+{
+    TiParts p = TiUnpack(a);
+    TiU64 m;
+    int shift;
+    if (p.kind == 2 || p.sign) return 0;
+    if (p.kind == 1) return TI_MASK32;
+    if (TiU64IsZero(p.mant)) return 0;
+    shift = -p.exp;
+    if (shift < 0) return TI_MASK32;
+    m = TiU64Shr(p.mant, shift, (int *) 0);
+    if (m.hi) return TI_MASK32;
+    return m.lo;
+}
+
+#endif /* TSOFT_GOH */

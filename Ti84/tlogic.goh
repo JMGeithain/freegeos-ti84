@@ -1,0 +1,4812 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Ti84 1.7 fuer FreeGEOS
+ *  DATEI:     tlogic.goh - Rechenkern (reine Logik, ohne Oberflaeche)
+ *
+ *  Neu in 1.7 (Johannes' Diagnose-Screenshot, 19.12.2026):
+ *  Es laeuft nachweislich 1.6, und das About zeigt auf
+ *  seinem System "FP-Test: 1+1=2 1234+456=1690 OK" - die
+ *  Software-Arithmetik rechnet bei ihm also richtig.
+ *  Trotzdem ergibt 1+1 auf dem Home-Bildschirm 0. Der
+ *  Unterschied: Der FP-Test rechnet mit double-Konstanten
+ *  direkt (+ und Vergleich), der Home-Weg liest Ziffern
+ *  als Text ein (bis 1.6: v = v*10 + Ziffer, also eine
+ *  Laufzeit-Umwandlung int->double), laeuft durch Parser,
+ *  Ans/History und FmtNum (bis 1.6 mit dfloor, also
+ *  double->long-Umwandlung). 1.7 nimmt diese Umwandlungen
+ *  aus dem Home-Weg: Zahlen werden ganzzahlig eingelesen
+ *  und das double-Bitmuester wird ganzzahlig gebaut
+ *  (TiDoubleFromU32), ganzzahlige Ergebnisse formatiert
+ *  FmtNum rein ganzzahlig aus dem Bitmuester, und die
+ *  Endlichkeitspruefung liest nur noch das Bitmuester
+ *  (kein Teilen/Vergleichen). Das About zeigt zusaetzlich
+ *  Parser-Test, Home-Test, FmtNum(2) und Hex-Rohwerte,
+ *  damit ein Screenshot zeigt, wo eine 0 entsteht.
+ *
+ *  Neu in 1.6 (Johannes' Klarstellung, 19.12.2026): Die 2
+ *  gab es bei ihm nie, auch nicht in 1.3 - der Bogen war
+ *  die abgeschnittene 0. Der Rechenkern selbst war nie das
+ *  Problem, sondern der double-Rechenweg des Zielsystems
+ *  (watcomc-Stubs auf dem Float-Stapel der Math-Library).
+ *  1.6 rechnet double in eigener Software (tsoft.goh/
+ *  tsoft.asm); dieser Kern bleibt unveraendert und wird
+ *  auf dem Host weiter mit nativer Arithmetik geprueft,
+ *  zusaetzlich wird die Soft-Float-Arithmetik bitgenau
+ *  gegen die native verglichen.
+ *
+ *  Neu in 1.5 (Johannes' Test von 1.4, 19.12.2026): Die
+ *  Ziffern waren vollstaendig, aber 1+1 ergab zweimal 0.
+ *  Einzige neue API in 1.4 war GrFontMetrics beim Zeichnen
+ *  (viele nie gezeichnete Groessen/Stile vermessen, Font-
+ *  Treiber erzeugt dafuer Schriften) - auf seinem System
+ *  stoerte das den FP-Zustand, in Basebox nicht. Darum
+ *  misst 1.5 nichts mehr: TiFontBoxBound/TiLcdLineHeight
+ *  unten sind reine Integer-Obergrenzen aus der Nenn-
+ *  groesse, gross genug fuer Bison fett auf seinem System,
+ *  und der Zeichenweg benutzt nur die Schriften wie 1.3,
+ *  wo 1+1 angeblich noch 2 ergab (stimmte nicht, siehe
+ *  1.6 oben). Kein FP, kein Font-Treiber und
+ *  keine neue API in der Layoutrechnung.
+ *
+ *  Neu in 1.4 (Johannes' Test von 1.3, 19.12.2026): 1+1
+ *  rechnete, aber von der 2 war nur der obere Bogen sicht-
+ *  bar, weil die Zeilenhoehe (lcdFont + 3) fuer Bison fett
+ *  auf seinem System zu klein war und der Eingabe-Streifen
+ *  die untere Haelfte uebermalte. Die groessere Zeilen-
+ *  hoehe bleibt in 1.5, nur als Obergrenze statt Messung.
+ *
+ *  Neu in 1.3 (Johannes' Test von 1.2, 16.12.2026):
+ *  1234+456 gab auf seinem System ERR:OVERFLOW statt 1690,
+ *  waehrend Host und Basebox 1690 lieferten. Die in 1.2 neue
+ *  Endlichkeitspruefung verglich gegen die Konstante 1e308;
+ *  ob diese Konstante bzw. der Vergleich unter seiner
+ *  FPU-Emulation fehlging, liess sich hier nicht beweisen.
+ *  Deshalb kommt die Pruefung jetzt ganz ohne grosse
+ *  Konstanten aus: endlich heisst x==x und x/x==1 (fuer
+ *  Unendlich ist x/x ein NaN), und der echte TI-Ueberlauf
+ *  (Betrag ueber 9.999999999E99) wird durch wiederholtes
+ *  Teilen durch 10 als Exponent bestimmt. Normale Werte wie
+ *  1690 koennen damit unter keinen Umstaenden (INI, Modus,
+ *  Emulation, uninitialisierte Felder) in ERR:OVERFLOW
+ *  laufen; alle Wert-Felder werden deterministisch gesetzt.
+ *
+ *  Neu in 1.2 (Johannes' Test von 1.1, 16.12.2026): Absturz
+ *  KR-07 im Y=-Editor und ENTER ohne Wirkung auf dem Home-
+ *  Screen. Der Kern haertet dafuer: unvollstaendige Y-Funktionen
+ *  (sin(2, cos(8, <sin(2) liefern ERR:SYNTAX statt Absturz,
+ *  Selbstbezuege Y1=Y1 und tiefe Verschachtelung laufen in
+ *  eine Rekursionsgrenze statt in den Stapel, Funktionen ohne
+ *  Argumente (sin()) lesen keine uninitialisierten Werte mehr,
+ *  und nicht-endliche Ergebnisse (Ueberlauf) werden als
+ *  ERR:OVERFLOW gemeldet statt endlos formatiert.
+ *
+ *  Diese Datei enthaelt alles Rechnerische: eigene Mathematik
+ *  (sin, cos, exp, ln, Potenzen, Gamma, Fehlerfunktion ...),
+ *  den Ausdrucks-Parser mit impliziter Multiplikation, komplexen
+ *  Zahlen und Listen, Statistik mit Regression, Matrizen,
+ *  Wahrscheinlichkeits-Verteilungen, Graphen-Rechnung
+ *  (Nullstelle, Minimum, Integral ...), Finanzmathematik (TVM),
+ *  Einheiten-Umrechnung und einen TI-Basic-Teilinterpreter.
+ *
+ *  Warum eigene Mathematik statt der math-Bibliothek? So rechnet
+ *  der Pruefstand in test/ mit gcc exakt denselben Code wie die
+ *  App in FreeGEOS, und jede Funktion ist hier nachlesbar und
+ *  einzeln geprueft. Gebraucht werden nur +, -, *, / und
+ *  Vergleiche mit double - das kann der 8087/Emulator in GEOS.
+ *
+ *  Fehler werden nicht als NaN durchgereicht, sondern als
+ *  Fehlercode in calcErr gemeldet (wie ERR:... beim Vorbild).
+ *  Jede Rechenfunktion setzt calcErr bei einem Problem und
+ *  liefert dann 0; der Parser bricht ab, sobald calcErr steht.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+#ifndef TLOGIC_GOH
+#define TLOGIC_GOH
+
+/* ---------------- Konstanten und Fehlercodes ---------------- */
+
+#define TI_PI   3.14159265358979323846
+#define TI_E    2.71828182845904523536
+#define TI_LN10 2.30258509299404568402
+#define TI_LN2  0.69314718055994530942
+
+#define ERR_NONE     0
+#define ERR_SYNTAX   1
+#define ERR_DIVZERO  2
+#define ERR_DOMAIN   3
+#define ERR_OVERFLOW 4
+#define ERR_DIM      5
+#define ERR_UNDEF    6
+#define ERR_MEMORY   7
+#define ERR_DATA     8
+
+static int calcErr;
+
+/* Fehlertext wie beim Vorbild, fuer die Anzeige im Display. */
+static const char *
+ErrText(int e)
+{
+    switch (e) {
+    case ERR_SYNTAX:   return "ERR:SYNTAX";
+    case ERR_DIVZERO:  return "ERR:DIVIDE BY 0";
+    case ERR_DOMAIN:   return "ERR:DOMAIN";
+    case ERR_OVERFLOW: return "ERR:OVERFLOW";
+    case ERR_DIM:      return "ERR:DIMENSION";
+    case ERR_UNDEF:    return "ERR:UNDEFINED";
+    case ERR_MEMORY:   return "ERR:MEMORY";
+    case ERR_DATA:     return "ERR:DATA TYPE";
+    default:           return "ERR:UNKNOWN";
+    }
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode")
+#endif
+/* ---------------- Grundrechen-Helfer ---------------- */
+
+static double
+dabs(double x) { return x < 0 ? -x : x; }
+
+/* ---- double als Bitmuester (1.7, rein ganzzahlig) ----
+ * Johannes' 1.6-Diagnose: Direktes Rechnen mit Konstanten
+ * geht auf seinem System (FP-Test OK), der Home-Weg nicht.
+ * Darum darf der Home-Weg keine Laufzeit-Umwandlungen
+ * int<->double und kein Teilen/Vergleichen fuer blosse
+ * Pruefungen mehr brauchen: Diese Helfer lesen und bauen
+ * das IEEE-754-Bitmuester nur mit Integer-Operationen.
+ * Wortreihenfolge wie im Speicher (little endian, GEOS
+ * und Host): w[0] niederwertigstes, w[3] mit Vorzeichen
+ * und Exponent. */
+typedef union {
+    double d;
+    word w[4];
+} TiDblBits;
+
+static void
+TiDoubleWords(double x, word w[4])
+{
+    TiDblBits b;
+    b.d = x;
+    w[0] = b.w[0]; w[1] = b.w[1]; w[2] = b.w[2]; w[3] = b.w[3];
+}
+
+static double
+TiDoubleFromWords(word w0, word w1, word w2, word w3)
+{
+    TiDblBits b;
+    b.w[0] = w0; b.w[1] = w1; b.w[2] = w2; b.w[3] = w3;
+    return b.d;
+}
+
+/* Vorzeichenlose 32-Bit-Ganzzahl als double, Bitmuester
+ * ganzzahlig gebaut (kein __U4FD-Stub). Jede Zahl unter
+ * 2^32 ist im double exakt darstellbar. */
+static double
+TiDoubleFromU32(unsigned long v)
+{
+    int e = 0;
+    unsigned long m = v;
+    if (v == 0) return TiDoubleFromWords(0, 0, 0, 0);
+    /* Normalisieren: hoechstes Bit an Position 31. */
+    while ((m & 0x80000000UL) == 0) { m <<= 1; e--; }
+    /* Wert = v = (m / 2^31) * 2^(31+e), Mantisse ohne das
+     * implizite Bit ist m << 21 als 53-Bit-Feld. */
+    return TiDoubleFromWords(0,
+        (word) ((m << 5) & 0xFFFFUL),
+        (word) ((m >> 11) & 0xFFFFUL),
+        (word) (((31 + e + 1023) << 4) | ((m >> 27) & 0x000FUL)));
+}
+
+/* Ist x eine ganze Zahl mit Betrag hoechstens 999999999?
+ * Dann steht sie in *out. Rein aus dem Bitmuester, ohne
+ * double->long-Umwandlung - so zeigt FmtNum ein Ergebnis
+ * wie 2 oder 1690 auch dann richtig an, wenn eine
+ * Umwandlung auf dem Zielsystem fehlginge (1.7). */
+static int
+TiDoubleIntValue(double x, long *out)
+{
+    word w[4];
+    int e, shift;
+    unsigned long hi, mantHi, mantLo, val;
+    TiDoubleWords(x, w);
+    e = ((w[3] >> 4) & 0x7FF) - 1023;
+    if (e == 1024) return 0;            /* unendlich/NaN */
+    if (e < 0) {
+        /* Betrag kleiner 1: nur die Null ist ganz. */
+        if ((w[3] & 0x7FF0) == 0 && w[2] == 0 && w[1] == 0
+            && w[0] == 0) { *out = 0; return 1; }
+        return 0;
+    }
+    if (e > 29) return 0;               /* zu gross fuer hier */
+    /* 53-Bit-Mantisse mit implizitem Bit als hi:lo. */
+    mantHi = 0x00100000UL | (((unsigned long) (w[3] & 0x000F)) << 16)
+             | w[2];
+    mantLo = (((unsigned long) w[1]) << 16) | w[0];
+    /* Ganzzahlanteil: Mantisse um (52-e) Bit rechts. */
+    shift = 52 - e;
+    if (shift >= 32) {
+        /* Bruchbits muessen alle Null sein. */
+        if (mantLo != 0) return 0;
+        if (shift > 32 && (mantHi & ((1UL << (shift - 32)) - 1)))
+            return 0;
+        val = (shift == 32) ? mantHi : (mantHi >> (shift - 32));
+    } else {
+        if (shift > 0 && (mantLo & ((1UL << shift) - 1))) return 0;
+        val = (mantHi << (32 - shift)) | (mantLo >> shift);
+        if (shift == 0) val = mantLo;
+    }
+    hi = val;
+    if (hi > 999999999UL) return 0;
+    *out = (w[3] & 0x8000) ? -(long) hi : (long) hi;
+    return 1;
+}
+
+/* Rohwert als 16 Hex-Ziffern (Diagnose im About, 1.7):
+ * 1.0 ist 3FF0000000000000, 2 ist 4000000000000000,
+ * 0 ist 0000000000000000. buf braucht 17 Zeichen. */
+static void
+TiHexDouble(double x, char *buf)
+{
+    static const char hexd[] = "0123456789ABCDEF";
+    word w[4];
+    int i, n = 0;
+    TiDoubleWords(x, w);
+    for (i = 3; i >= 0; i--) {
+        buf[n++] = hexd[(w[i] >> 12) & 0xF];
+        buf[n++] = hexd[(w[i] >> 8) & 0xF];
+        buf[n++] = hexd[(w[i] >> 4) & 0xF];
+        buf[n++] = hexd[w[i] & 0xF];
+    }
+    buf[n] = 0;
+}
+
+/* Endlich? Nur noch das Bitmuester lesen (1.7): Exponent
+ * 0x7FF heisst unendlich oder NaN, alles andere ist
+ * endlich. Kein Teilen, kein Vergleichen, keine grosse
+ * Konstante - die Pruefung kann auf keinem System falsch
+ * ausloesen und einen gueltigen Wert weg-sanieren.
+ * (1.2 verglich gegen 1e308 und meldete bei Johannes
+ * immer ERR:OVERFLOW; 1.3 bis 1.6 teilte x/x.) Ohne diese
+ * Pruefung liefen dfloor/dln/FmtNum bei einem Ueberlauf
+ * endlos oder rekursiv weiter. */
+static int
+dfinite(double x)
+{
+    word w[4];
+    TiDoubleWords(x, w);
+    return ((w[3] >> 4) & 0x7FF) != 0x7FF;
+}
+
+/* Echter TI-Ueberlauf: Betrag ueber 9.999999999E99, wie
+ * beim Vorbild. Der Exponent wird durch wiederholtes
+ * Teilen/Multiplizieren mit 10 bestimmt (begrenzte
+ * Schleifen), nicht durch Vergleich mit einer riesigen
+ * Konstanten (1.3, siehe dfinite). 1690 hat Exponent 3 und
+ * kann hier nie landen; 9E99 ist erlaubt, 9E99*9 und 1E100
+ * sind ERR:OVERFLOW. */
+static int
+doverflow(double x)
+{
+    double ax;
+    int exp10 = 0;
+    if (!dfinite(x)) return 1;
+    ax = dabs(x);
+    if (ax == 0) return 0;
+    while (ax >= 10 && exp10 < 400) { ax /= 10; exp10++; }
+    while (ax < 1 && exp10 > -400) { ax *= 10; exp10--; }
+    if (exp10 > 99) return 1;
+    /* Halbe letzte Stelle Toleranz: 9.999999999E99 wird
+     * als Produkt gerundet und darf nicht kippen. */
+    if (exp10 == 99 && ax > 9.9999999995) return 1;
+    return 0;
+}
+
+static double
+dfloor(double x)
+{
+    /* double -> long geht nur bis 2^31; darueber ist x schon ganz. */
+    long i;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    if (dabs(x) >= 1e15) return x;
+    if (x >= 2147483647.0 || x <= -2147483647.0) {
+        /* In Haelften zerlegen, damit long nicht ueberlaeuft. */
+        double q = dfloor(x / 65536.0);
+        return q * 65536.0 + dfloor(x - q * 65536.0);
+    }
+    i = (long) x;               /* schneidet Richtung Null ab */
+    if ((double) i > x) i--;
+    return (double) i;
+}
+
+static double
+dceil(double x)
+{
+    long i;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    if (dabs(x) >= 1e15) return x;
+    if (x >= 2147483647.0 || x <= -2147483647.0) {
+        double q = dceil(x / 65536.0);
+        return q * 65536.0 + dceil(x - q * 65536.0 - 65536.0) + 65536.0;
+    }
+    i = (long) x;
+    if ((double) i < x) i++;
+    return (double) i;
+}
+
+static double
+dround(double x, int stellen)
+{
+    double f = 1.0;
+    int i;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    if (stellen > 15) stellen = 15;
+    if (stellen < -15) stellen = -15;
+    if (stellen >= 0) {
+        for (i = 0; i < stellen; i++) f *= 10.0;
+        return dfloor(x * f + 0.5) / f;
+    }
+    for (i = 0; i < -stellen; i++) f *= 10.0;
+    return dfloor(x / f + 0.5) * f;
+}
+
+static int
+disint(double x)
+{
+    if (!dfinite(x)) return 0;
+    if (dabs(x) >= 1e15) return 1;
+    return dabs(x - dfloor(x + 0.5)) < 1e-9;
+}
+
+/* Quadratwurzel per Newton-Verfahren; Startwert aus der
+ * Groessenordnung, damit es auch bei 1e300 schnell geht. */
+static double
+dsqrt(double x)
+{
+    double y;
+    int i;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    if (x < 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (x == 0) return 0;
+    y = x > 1 ? x / 2 : 1.0;
+    if (y > 1e150) y = 1e150;
+    for (i = 0; i < 200; i++) {
+        double ny = 0.5 * (y + x / y);
+        if (dabs(ny - y) <= 1e-15 * ny) { y = ny; break; }
+        y = ny;
+    }
+    return y;
+}
+
+/* e^x: Argument durch Halbieren klein machen, Taylor-Reihe,
+ * dann wieder quadrieren. Ueberlauf ehrlich melden. */
+static double
+dexp(double x)
+{
+    double r, term;
+    int i, halb = 0;
+    if (!dfinite(x) || x > 709.0) { calcErr = ERR_OVERFLOW; return 0; }
+    if (x < -745.0) return 0;
+    while (dabs(x) > 0.25) { x /= 2; halb++; }
+    r = 1.0; term = 1.0;
+    for (i = 1; i <= 24; i++) {
+        term *= x / i;
+        r += term;
+    }
+    while (halb-- > 0) r *= r;
+    return r;
+}
+
+/* ln(x): x = m * 2^k mit m in [0.7, 1.4], dann Reihe fuer
+ * ln(m) ueber atanh: ln(m) = 2*(t + t^3/3 + t^5/5 ...),
+ * t = (m-1)/(m+1). Konvergiert dort sehr schnell. */
+static double
+dln(double x)
+{
+    double m, t, t2, r, term;
+    int k = 0, i;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    if (x <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    m = x;
+    while (m > 1.41421356) { m /= 2; k++; }
+    while (m < 0.70710678) { m *= 2; k--; }
+    t = (m - 1) / (m + 1);
+    t2 = t * t;
+    r = 0; term = t;
+    for (i = 1; i <= 41; i += 2) {
+        r += term / i;
+        term *= t2;
+    }
+    return 2 * r + k * TI_LN2;
+}
+
+static double
+dlog10(double x)
+{
+    if (x <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    return dln(x) / TI_LN10;
+}
+
+/* x^y allgemein. Ganzzahlige Exponenten exakt per Multiplikation
+ * (auch negative Basis), sonst exp(y*ln(x)). Negative Basis mit
+ * gebrochenem Exponenten ist im Reellen ein DOMAIN-Fehler;
+ * der Parser faengt den komplexen Fall vorher ab. */
+static double
+dpow(double x, double y)
+{
+    double r;
+    long n;
+    int neg = 0;
+    if (y == 0) return 1;
+    if (x == 0) {
+        if (y < 0) { calcErr = ERR_DIVZERO; return 0; }
+        return 0;
+    }
+    if (disint(y) && dabs(y) < 100000) {
+        n = (long) dfloor(y + 0.5);
+        if (n < 0) { neg = 1; n = -n; }
+        r = 1;
+        /* Binaeres Potenzieren: wenige Multiplikationen. */
+        while (n > 0) {
+            if (n & 1) r *= x;
+            n >>= 1;
+            if (n) x *= x;
+            if (!dfinite(r) || !dfinite(x)) {
+                calcErr = ERR_OVERFLOW; return 0;
+            }
+        }
+        if (!dfinite(r)) { calcErr = ERR_OVERFLOW; return 0; }
+        if (neg) {
+            if (r == 0) { calcErr = ERR_DIVZERO; return 0; }
+            r = 1 / r;
+        }
+        return r;
+    }
+    if (x < 0) { calcErr = ERR_DOMAIN; return 0; }
+    r = dexp(y * dln(x));
+    return r;
+}
+
+/* ---------------- Trigonometrie ---------------- */
+
+/* Winkel auf [-pi, pi] reduzieren. Fuer sehr grosse Winkel
+ * geht Genauigkeit verloren - wie bei jedem Taschenrechner. */
+static double
+dreduce(double x)
+{
+    double k;
+    if (!dfinite(x)) { calcErr = ERR_OVERFLOW; return 0; }
+    k = dfloor(x / (2 * TI_PI) + 0.5);
+    return x - k * 2 * TI_PI;
+}
+
+static double
+dsin(double x)
+{
+    double r, term;
+    int i;
+    x = dreduce(x);
+    /* In [-pi/2, pi/2] falten, dort konvergiert Taylor flott. */
+    if (x > TI_PI / 2) x = TI_PI - x;
+    else if (x < -TI_PI / 2) x = -TI_PI - x;
+    r = x; term = x;
+    for (i = 1; i <= 12; i++) {
+        term *= -x * x / ((2 * i) * (2 * i + 1));
+        r += term;
+    }
+    return r;
+}
+
+static double
+dcos(double x)
+{
+    double r, term;
+    int i, vz = 1;
+    x = dreduce(x);
+    if (x > TI_PI / 2) { x = TI_PI - x; vz = -1; }
+    else if (x < -TI_PI / 2) { x = -TI_PI - x; vz = -1; }
+    r = 1; term = 1;
+    for (i = 1; i <= 12; i++) {
+        term *= -x * x / ((2 * i - 1) * (2 * i));
+        r += term;
+    }
+    return vz * r;
+}
+
+static double
+dtan(double x)
+{
+    double c = dcos(x);
+    if (dabs(c) < 1e-15) { calcErr = ERR_DOMAIN; return 0; }
+    return dsin(x) / c;
+}
+
+/* atan per Argument-Halbierung: atan(x) = 2*atan(x/(1+sqrt(1+x^2))),
+ * bis x klein ist, dann Taylor. */
+static double
+datan(double x)
+{
+    double r, term;
+    int i, halb = 0, neg = 0;
+    if (x < 0) { neg = 1; x = -x; }
+    if (x > 1) {
+        r = TI_PI / 2 - datan(1 / x);
+        return neg ? -r : r;
+    }
+    while (x > 0.125) {
+        x = x / (1 + dsqrt(1 + x * x));
+        halb++;
+    }
+    r = x; term = x;
+    for (i = 1; i <= 14; i++) {
+        term *= -x * x;
+        r += term / (2 * i + 1);
+    }
+    while (halb-- > 0) r *= 2;
+    return neg ? -r : r;
+}
+
+static double
+datan2(double y, double x)
+{
+    if (x > 0) return datan(y / x);
+    if (x < 0) return y >= 0 ? datan(y / x) + TI_PI
+                             : datan(y / x) - TI_PI;
+    if (y > 0) return TI_PI / 2;
+    if (y < 0) return -TI_PI / 2;
+    calcErr = ERR_DOMAIN;
+    return 0;
+}
+
+static double
+dasin(double x)
+{
+    if (x < -1 || x > 1) { calcErr = ERR_DOMAIN; return 0; }
+    if (x == 1) return TI_PI / 2;
+    if (x == -1) return -TI_PI / 2;
+    return datan(x / dsqrt(1 - x * x));
+}
+
+static double
+dacos(double x)
+{
+    if (x < -1 || x > 1) { calcErr = ERR_DOMAIN; return 0; }
+    return TI_PI / 2 - dasin(x);
+}
+
+static double
+dsinh(double x)
+{
+    double e;
+    if (dabs(x) > 710) { calcErr = ERR_OVERFLOW; return 0; }
+    e = dexp(x);
+    return (e - 1 / e) / 2;
+}
+
+static double
+dcosh(double x)
+{
+    double e;
+    if (dabs(x) > 710) { calcErr = ERR_OVERFLOW; return 0; }
+    e = dexp(x);
+    return (e + 1 / e) / 2;
+}
+
+static double
+dtanh(double x)
+{
+    double e;
+    if (x > 20) return 1;
+    if (x < -20) return -1;
+    e = dexp(2 * x);
+    return (e - 1) / (e + 1);
+}
+
+static double
+dasinh(double x) { return dln(x + dsqrt(x * x + 1)); }
+
+static double
+dacosh(double x)
+{
+    if (x < 1) { calcErr = ERR_DOMAIN; return 0; }
+    return dln(x + dsqrt(x * x - 1));
+}
+
+static double
+datanh(double x)
+{
+    if (x <= -1 || x >= 1) { calcErr = ERR_DOMAIN; return 0; }
+    return 0.5 * dln((1 + x) / (1 - x));
+}
+
+/* ---------------- Gamma, Fakultaet, Kombinatorik ---------------- */
+
+/* Gamma nach Lanczos (g=7, 9 Koeffizienten), Genauigkeit
+ * besser als 1e-12 im ueblichen Bereich. */
+static double
+dgamma(double x)
+{
+    static const double c[9] = {
+        0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7
+    };
+    double y, t, s;
+    int i;
+    if (x == dfloor(x) && x <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (x < 0.5) {
+        /* Spiegelung: Gamma(x)*Gamma(1-x) = pi/sin(pi*x) */
+        double sn = dsin(TI_PI * x);
+        if (sn == 0) { calcErr = ERR_DOMAIN; return 0; }
+        return TI_PI / (sn * dgamma(1 - x));
+    }
+    x -= 1;
+    s = c[0];
+    for (i = 1; i < 9; i++) s += c[i] / (x + i);
+    t = x + 7.5;
+    y = 2.5066282746310005 * dpow(t, x + 0.5) * dexp(-t) * s;
+    if (calcErr) return 0;
+    return y;
+}
+
+static double
+dfact(double x)
+{
+    if (x < 0 && disint(x)) { calcErr = ERR_DOMAIN; return 0; }
+    if (x > 170) { calcErr = ERR_OVERFLOW; return 0; }
+    return dgamma(x + 1);
+}
+
+static double
+dncr(double n, double r)
+{
+    if (r < 0 || (disint(n) && disint(r) && r > n && n >= 0)) {
+        /* Wie beim Vorbild: nCr mit r>n ist 0 bei ganzen Zahlen. */
+        if (disint(n) && disint(r)) return 0;
+    }
+    return dgamma(n + 1) / (dgamma(r + 1) * dgamma(n - r + 1));
+}
+
+static double
+dnpr(double n, double r)
+{
+    if (disint(n) && disint(r) && (r < 0 || r > n) && n >= 0) return 0;
+    return dgamma(n + 1) / dgamma(n - r + 1);
+}
+
+static double
+dgcd2(double a, double b)
+{
+    if (!dfinite(a) || !dfinite(b)) { calcErr = ERR_OVERFLOW; return 0; }
+    a = dabs(dfloor(a + 0.5));
+    b = dabs(dfloor(b + 0.5));
+    while (b > 0.5) {
+        double t = a - dfloor(a / b) * b;
+        a = b; b = t;
+    }
+    return a;
+}
+
+static double
+dlcm2(double a, double b)
+{
+    double g = dgcd2(a, b);
+    if (g == 0) return 0;
+    return dabs(a * b) / g;
+}
+
+/* Zufall: einfacher, gut gestreuter Generator (xorshift32).
+ * Startwert fest, damit Host-Tests reproduzierbar sind;
+ * die App mischt beim Start die Timer-Zeit hinein. */
+static unsigned long tiRandState = 123456789UL;
+
+static double
+drand(void)
+{
+    unsigned long x = tiRandState & 0xFFFFFFFFUL;
+    x ^= (x << 13) & 0xFFFFFFFFUL;
+    x ^= x >> 17;
+    x ^= (x << 5) & 0xFFFFFFFFUL;
+    x &= 0xFFFFFFFFUL;
+    tiRandState = x;
+    return (double) (x >> 8) / 16777216.0;   /* [0,1) */
+}
+
+/* ---------------- Fehlerfunktion und Verteilungen ---------------- */
+
+/* erf nach Abramowitz/Stegun 7.1.26, Fehler < 1.5e-7. */
+static double
+derf(double x)
+{
+    double t, y;
+    int neg = 0;
+    if (x < 0) { neg = 1; x = -x; }
+    t = 1 / (1 + 0.3275911 * x);
+    y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+              - 0.284496736) * t + 0.254829592) * t * dexp(-x * x);
+    return neg ? -y : y;
+}
+
+static double
+normPdf(double x, double mu, double sigma)
+{
+    double z;
+    if (sigma <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    z = (x - mu) / sigma;
+    return dexp(-0.5 * z * z) / (sigma * 2.5066282746310005);
+}
+
+static double
+normCdf(double lo, double hi, double mu, double sigma)
+{
+    if (sigma <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    return 0.5 * (derf((hi - mu) / (sigma * 1.4142135623730951))
+                - derf((lo - mu) / (sigma * 1.4142135623730951)));
+}
+
+/* Inverse Normalverteilung, Naeherung von Acklam (rel. Fehler
+ * unter 1.15e-9 im mittleren Bereich). */
+static double
+invNorm(double p, double mu, double sigma)
+{
+    static const double a[6] = { -3.969683028665376e+01, 2.209460984245205e+02,
+        -2.759285984469534e+02, 1.383577518672690e+02,
+        -3.066479806614716e+01, 2.506628277459239e+00 };
+    static const double b[5] = { -5.447609879822406e+01, 1.615858368580409e+02,
+        -1.556989798598866e+02, 6.680131188771972e+01,
+        -1.328068155288572e+01 };
+    static const double c[6] = { -7.784894002430293e-03, -3.223964580411365e-01,
+        -2.400758277161838e+00, -2.549732539343734e+00,
+        4.374664141464968e+00, 2.938163982698783e+00 };
+    static const double d[4] = { 7.784695709041462e-03, 3.224671290700398e-01,
+        2.445134137142996e+00, 3.754408661907416e+00 };
+    double q, r, x;
+    if (p <= 0 || p >= 1 || sigma <= 0) {
+        calcErr = ERR_DOMAIN; return 0;
+    }
+    if (p < 0.02425) {
+        q = dsqrt(-2 * dln(p));
+        x = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+            ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    } else if (p <= 0.97575) {
+        q = p - 0.5;
+        r = q * q;
+        x = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q /
+            (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    } else {
+        q = dsqrt(-2 * dln(1 - p));
+        x = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+             ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    }
+    /* Ein Newton-Schritt mit der eigenen Verteilungsfunktion
+     * macht aus der Naeherung einen genauen Wert. */
+    {
+        double phi = normPdf(x, 0, 1);
+        if (phi > 0) x -= (normCdf(-1e9, x, 0, 1) - p) / phi;
+    }
+    return mu + sigma * x;
+}
+
+/* Unvollstaendige Beta-Funktion (Kettenbruch, Numerical Recipes)
+ * fuer die t-Verteilung. */
+static double
+betacf(double a, double b, double x)
+{
+    double qab = a + b, qap = a + 1, qam = a - 1;
+    double c = 1, d = 1 - qab * x / qap, h, del;
+    int m, m2;
+    if (dabs(d) < 1e-30) d = 1e-30;
+    d = 1 / d; h = d;
+    for (m = 1; m <= 200; m++) {
+        double aa;
+        m2 = 2 * m;
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1 + aa * d; if (dabs(d) < 1e-30) d = 1e-30;
+        c = 1 + aa / c; if (dabs(c) < 1e-30) c = 1e-30;
+        d = 1 / d; h *= d * c;
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1 + aa * d; if (dabs(d) < 1e-30) d = 1e-30;
+        c = 1 + aa / c; if (dabs(c) < 1e-30) c = 1e-30;
+        d = 1 / d;
+        del = d * c;
+        h *= del;
+        if (dabs(del - 1) < 3e-12) break;
+    }
+    return h;
+}
+
+static double
+betai(double a, double b, double x)
+{
+    double bt;
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    bt = dexp(dln(dgamma(a + b)) - dln(dgamma(a)) - dln(dgamma(b))
+              + a * dln(x) + b * dln(1 - x));
+    if (x < (a + 1) / (a + b + 2))
+        return bt * betacf(a, b, x) / a;
+    return 1 - bt * betacf(b, a, 1 - x) / b;
+}
+
+/* t-Verteilung: Dichte und Verteilungsfunktion (einseitig). */
+static double
+tPdf(double x, double df)
+{
+    if (df <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    return dexp(dln(dgamma((df + 1) / 2)) - dln(dgamma(df / 2))
+                - 0.5 * dln(df * TI_PI)
+                - ((df + 1) / 2) * dln(1 + x * x / df));
+}
+
+static double
+tCdf1(double x, double df)
+{
+    double xb;
+    if (df <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    xb = df / (df + x * x);
+    if (x >= 0) return 1 - 0.5 * betai(df / 2, 0.5, xb);
+    return 0.5 * betai(df / 2, 0.5, xb);
+}
+
+/* Unvollstaendige Gamma-Funktion P(a,x): Reihe oder Kettenbruch. */
+static double
+gammp(double a, double x)
+{
+    double ap, sum, del, gln;
+    int n;
+    if (x < 0 || a <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (x == 0) return 0;
+    gln = dln(dgamma(a));
+    if (x < a + 1) {
+        ap = a; sum = 1 / a; del = sum;
+        for (n = 1; n <= 300; n++) {
+            ap += 1;
+            del *= x / ap;
+            sum += del;
+            if (dabs(del) < dabs(sum) * 1e-13) break;
+        }
+        return sum * dexp(-x + a * dln(x) - gln);
+    }
+    /* Q(a,x) per Kettenbruch, P = 1-Q */
+    {
+        double b = x + 1 - a, c = 1e30, d = 1 / b, h = d, an;
+        for (n = 1; n <= 300; n++) {
+            an = -n * (n - a);
+            b += 2;
+            d = an * d + b; if (dabs(d) < 1e-30) d = 1e-30;
+            c = b + an / c; if (dabs(c) < 1e-30) c = 1e-30;
+            d = 1 / d;
+            del = d * c;
+            h *= del;
+            if (dabs(del - 1) < 3e-13) break;
+        }
+        return 1 - dexp(-x + a * dln(x) - gln) * h;
+    }
+}
+
+static double
+chi2Pdf(double x, double df)
+{
+    if (df <= 0 || x < 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (x == 0) return df == 2 ? 0.5 : 0;
+    return dexp((df / 2 - 1) * dln(x) - x / 2
+                - (df / 2) * dln(2) - dln(dgamma(df / 2)));
+}
+
+static double
+chi2Cdf1(double x, double df)
+{
+    if (df <= 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (x <= 0) return 0;
+    return gammp(df / 2, x / 2);
+}
+
+/* Binomial- und Poisson-Verteilung, direkt summiert. */
+static double
+binomPdf(double n, double p, double k)
+{
+    if (p < 0 || p > 1 || n < 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (k < 0 || k > n) return 0;
+    return dncr(n, k) * dpow(p, k) * dpow(1 - p, n - k);
+}
+
+static double
+binomCdf(double n, double p, double k)
+{
+    double s = 0;
+    long i, kk = (long) dfloor(k);
+    if (p < 0 || p > 1 || n < 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (kk > (long) n) kk = (long) n;
+    for (i = 0; i <= kk; i++) s += binomPdf(n, p, (double) i);
+    return s;
+}
+
+static double
+poissonPdf(double lam, double k)
+{
+    if (lam < 0 || k < 0) { calcErr = ERR_DOMAIN; return 0; }
+    return dexp(-lam + k * dln(lam) - dln(dgamma(k + 1)));
+}
+
+static double
+poissonCdf(double lam, double k)
+{
+    double s = 0;
+    long i, kk = (long) dfloor(k);
+    if (lam < 0) { calcErr = ERR_DOMAIN; return 0; }
+    if (kk > 10000) kk = 10000;
+    for (i = 0; i <= kk; i++) s += poissonPdf(lam, (double) i);
+    return s;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode3")
+#endif
+/* ---------------- Zustand des Rechners ---------------- */
+
+#define NVAR    27          /* A..Z und Theta (26) */
+#define NLIST   6           /* L1..L6 */
+#define LISTMAX 64
+#define NMAT    5           /* [A]..[E] */
+#define MATMAX  6
+#define NYFUNC  10          /* Y1..Y9, Y0 */
+#define EXPRMAX 96
+
+typedef struct { double re, im; } Cx;
+
+static Cx     tiVar[NVAR];
+static Cx     tiAns;
+static int    tiDeg;            /* 1 = Degree, 0 = Radian */
+static int    tiFix;            /* -1 = Float, sonst 0..9 */
+static int    tiSci;            /* 0 Normal, 1 Sci, 2 Eng */
+static int    tiCplx;           /* 0 Real, 1 a+bi, 2 re^itheta */
+static int    tiFuncMode;       /* 0 Func, 1 Par, 2 Pol, 3 Seq */
+static int    tiDot;            /* 0 Connected, 1 Dot */
+static double tiList[NLIST][LISTMAX];
+static int    tiListLen[NLIST];
+static double tiMat[NMAT][MATMAX][MATMAX];
+static int    tiMatR[NMAT], tiMatC[NMAT];
+static char   tiY[NYFUNC][EXPRMAX];
+static int    tiYOn[NYFUNC];
+/* Parameterdarstellung X1T/Y1T .. X3T/Y3T, Polar r1..r3,
+ * Folgen u(n)/v(n) - ehrliche Teilmenge, siehe README. */
+static char   tiPar[3][2][EXPRMAX];
+static char   tiPol[3][EXPRMAX];
+static char   tiSeqF[2][EXPRMAX];
+static double tiXmin, tiXmax, tiXscl, tiYmin, tiYmax, tiYscl;
+static double tiTmin, tiTmax, tiTstep;
+static double tiTblStart, tiTblDelta;
+static int    tiTblAsk;         /* 0 Auto, 1 Ask */
+static double tiStatMean, tiStatSx, tiStatSigma, tiStatN;
+static double tiRegA, tiRegB, tiRegC, tiRegR;
+
+/* Anfangswerte wie nach einem Reset des Vorbilds. */
+static void
+CalcReset(void)
+{
+    int i, j;
+    for (i = 0; i < NVAR; i++) { tiVar[i].re = 0; tiVar[i].im = 0; }
+    tiAns.re = 0; tiAns.im = 0;
+    tiDeg = 0; tiFix = -1; tiSci = 0; tiCplx = 0;
+    tiFuncMode = 0; tiDot = 0;
+    /* Auch die Werte hinter den Laengen deterministisch
+     * nullen (1.3): Kein Feld darf Muell enthalten, der auf
+     * einem anderen System als NaN/Unendlich gelesen wird. */
+    for (i = 0; i < NLIST; i++) {
+        tiListLen[i] = 0;
+        for (j = 0; j < LISTMAX; j++) tiList[i][j] = 0;
+    }
+    tiStatMean = 0; tiStatSx = 0; tiStatSigma = 0; tiStatN = 0;
+    tiRegA = 0; tiRegB = 0; tiRegC = 0; tiRegR = 0;
+    for (i = 0; i < NMAT; i++) {
+        tiMatR[i] = 2; tiMatC[i] = 2;
+        for (j = 0; j < MATMAX * MATMAX; j++)
+            tiMat[i][j / MATMAX][j % MATMAX] = 0;
+    }
+    for (i = 0; i < NYFUNC; i++) { tiY[i][0] = 0; tiYOn[i] = 1; }
+    for (i = 0; i < 3; i++) {
+        tiPar[i][0][0] = 0; tiPar[i][1][0] = 0; tiPol[i][0] = 0;
+    }
+    tiSeqF[0][0] = 0; tiSeqF[1][0] = 0;
+    tiXmin = -10; tiXmax = 10; tiXscl = 1;
+    tiYmin = -10; tiYmax = 10; tiYscl = 1;
+    tiTmin = 0; tiTmax = 6.283185307179586; tiTstep = 0.1308996938995747;
+    tiTblStart = 0; tiTblDelta = 1; tiTblAsk = 0;
+    calcErr = ERR_NONE;
+}
+
+/* Zustand aus Vorversionen/INI in sichere Grenzen zwingen
+ * (1.3): Ein vergifteter Modus, ein nicht-endliches Ans
+ * oder ein kaputtes Graph-Fenster darf eine einfache
+ * Rechnung wie 1234+456 nie beeinflussen. Aufgerufen vor
+ * jeder Home-Auswertung und beim Lesen der Einstellungen.
+ * Gueltige Werte bleiben unveraendert; die Endlichkeits-
+ * pruefung liest seit 1.7 nur das Bitmuester (dfinite),
+ * ein gueltiges Ans kann also nicht mehr weg-saniert
+ * werden, nur ein nachweislich nicht-endliches. */
+static void
+CalcSanitize(void)
+{
+    int i;
+    if (tiDeg != 0 && tiDeg != 1) tiDeg = 0;
+    if (tiFix < -1 || tiFix > 9) tiFix = -1;
+    if (tiSci < 0 || tiSci > 2) tiSci = 0;
+    if (tiCplx < 0 || tiCplx > 2) tiCplx = 0;
+    if (tiFuncMode < 0 || tiFuncMode > 3) tiFuncMode = 0;
+    if (tiDot != 0 && tiDot != 1) tiDot = 0;
+    if (!dfinite(tiAns.re) || !dfinite(tiAns.im)) {
+        tiAns.re = 0; tiAns.im = 0;
+    }
+    for (i = 0; i < NVAR; i++) {
+        if (!dfinite(tiVar[i].re) || !dfinite(tiVar[i].im)) {
+            tiVar[i].re = 0; tiVar[i].im = 0;
+        }
+    }
+    if (!dfinite(tiXmin) || !dfinite(tiXmax) || tiXmax <= tiXmin) {
+        tiXmin = -10; tiXmax = 10;
+    }
+    if (!dfinite(tiYmin) || !dfinite(tiYmax) || tiYmax <= tiYmin) {
+        tiYmin = -10; tiYmax = 10;
+    }
+    if (!dfinite(tiXscl) || tiXscl == 0) tiXscl = 1;
+    if (!dfinite(tiYscl) || tiYscl == 0) tiYscl = 1;
+    if (!dfinite(tiTblStart)) tiTblStart = 0;
+    if (!dfinite(tiTblDelta) || tiTblDelta == 0) tiTblDelta = 1;
+    for (i = 0; i < NLIST; i++)
+        if (tiListLen[i] < 0 || tiListLen[i] > LISTMAX)
+            tiListLen[i] = 0;
+    for (i = 0; i < NMAT; i++) {
+        if (tiMatR[i] < 1 || tiMatR[i] > MATMAX) tiMatR[i] = 2;
+        if (tiMatC[i] < 1 || tiMatC[i] > MATMAX) tiMatC[i] = 2;
+    }
+}
+
+/* ---------------- Zahlen als Text ---------------- */
+
+/* Eigene kleine Text-Helfer, damit der Kern ohne stdio auskommt
+ * (sprintf mit %f waere in GEOS nicht sicher verfuegbar). */
+static int
+slen(const char *s)
+{
+    int n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static void
+scopy(char *dst, const char *src, int max)
+{
+    int i = 0;
+    while (src[i] && i < max - 1) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+}
+
+static int
+seq_(const char *a, const char *b)
+{
+    int i = 0;
+    while (a[i] && a[i] == b[i]) i++;
+    return a[i] == b[i];
+}
+
+static void
+sappend(char *dst, const char *src, int max)
+{
+    int n = slen(dst), i = 0;
+    while (src[i] && n < max - 1) dst[n++] = src[i++];
+    dst[n] = 0;
+}
+
+/* Ganze Zahl (long) anhaengen. */
+static void
+appendLong(char *dst, long v, int max)
+{
+    char t[16];
+    int n = 0, i;
+    unsigned long u;
+    if (v < 0) { sappend(dst, "-", max); u = (unsigned long) (-v); }
+    else u = (unsigned long) v;
+    do { t[n++] = (char) ('0' + (int) (u % 10)); u /= 10; } while (u);
+    for (i = n - 1; i >= 0; i--) {
+        char c[2];
+        c[0] = t[i]; c[1] = 0;
+        sappend(dst, c, max);
+    }
+}
+
+/* Zahl formatieren wie das Vorbild: Normal/Sci/Eng und
+ * Float/Fix. Float zeigt bis zu 10 gueltige Stellen und
+ * laesst Nullen am Ende weg. buf braucht 40 Zeichen. */
+static void
+FmtNum(double x, char *buf)
+{
+    int neg = 0, exp10 = 0, stellen, i;
+    double ax, mant;
+    char ziff[16];
+    buf[0] = 0;
+    /* Ueberlauf/NaN nie endlos formatieren: Der Parser
+     * meldet das vorher als ERR:OVERFLOW, hier steht die
+     * letzte Sicherung fuer jede andere Anzeige. Die
+     * Pruefung kommt ohne grosse Konstante aus (1.3) und
+     * setzt calcErr NICHT - Formatieren darf einen
+     * fremden Fehlerzustand nicht vergiften. */
+    if (doverflow(x)) { scopy(buf, "ERR:OVERFLOW", 40); return; }
+    if (tiFix < -1) tiFix = -1;
+    if (tiFix > 9) tiFix = 9;
+    if (tiSci < 0 || tiSci > 2) tiSci = 0;
+    if (tiCplx < 0 || tiCplx > 2) tiCplx = 0;
+    if (tiDeg != 0 && tiDeg != 1) tiDeg = 0;
+    /* Ganzzahlige Ergebnisse im Normal-Modus rein ganz-
+     * zahlig aus dem Bitmuester anzeigen (1.7): Kein
+     * dfloor, keine double->long-Umwandlung, kein Teilen
+     * durch 10 als double. So steht eine 2 als "2" und
+     * 1690 als "1690" (mit Fix als "1690.00") im Display,
+     * egal was eine Umwandlung auf dem Zielsystem tut.
+     * Sci/Eng und echte Kommazahlen laufen weiter ueber
+     * den allgemeinen Weg unten. */
+    if (tiSci == 0) {
+        long iv;
+        if (TiDoubleIntValue(x, &iv)) {
+            appendLong(buf, iv, 40);
+            if (tiFix > 0) {
+                sappend(buf, ".", 40);
+                for (i = 0; i < tiFix; i++) sappend(buf, "0", 40);
+            }
+            return;
+        }
+    }
+    if (x == 0) {
+        if (tiFix >= 0) {
+            sappend(buf, "0", 40);
+            if (tiFix > 0) {
+                sappend(buf, ".", 40);
+                for (i = 0; i < tiFix; i++) sappend(buf, "0", 40);
+            }
+        } else sappend(buf, "0", 40);
+        return;
+    }
+    if (x < 0) { neg = 1; x = -x; }
+    ax = x;
+    /* Exponent bestimmen: ax = mant * 10^exp10, mant in [1,10) */
+    while (ax >= 10) { ax /= 10; exp10++; }
+    while (ax < 1) { ax *= 10; exp10--; }
+    mant = ax;
+    /* Gueltige Stellen: Float 10. Fix zaehlt Nachkomma-
+     * stellen - im Normal-Modus kommen die Vorkomma-Stellen
+     * dazu (1690 mit Fix 2 braucht 6 Stellen: 1690.00, mit
+     * tiFix+1=3 Stellen kam frueher nur 1690 heraus, 1.3),
+     * in Sci/Eng steht die Mantisse mit tiFix Nachkomma. */
+    if (tiFix < 0) stellen = 10;
+    else if (tiSci != 0 || exp10 >= 10 || exp10 <= -4)
+        stellen = tiFix + 1;
+    else if (exp10 >= 0) stellen = exp10 + 1 + tiFix;
+    else stellen = tiFix + 1;
+    if (stellen < 1) stellen = 1;
+    if (stellen > 15) stellen = 15;
+    /* Auf stellen gueltige Ziffern runden. */
+    {
+        double f = 1;
+        for (i = 1; i < stellen; i++) f *= 10;
+        mant = dfloor(mant * f + 0.5) / f;
+        if (mant >= 10) { mant /= 10; exp10++; }
+    }
+    /* Ziffern der Mantisse als Text (ohne Punkt): erst die
+     * ganze Mantisse als eine Zahl runden, dann die Ziffern
+     * herausdividieren - so wird aus 13.99999999 sauber 14. */
+    {
+        double f = 1, scaled, div;
+        for (i = 1; i < stellen; i++) f *= 10;
+        scaled = dfloor(mant * f + 0.5);
+        div = f;
+        for (i = 0; i < stellen; i++) {
+            int d = (int) dfloor(scaled / div);
+            if (d > 9) d = 9;
+            ziff[i] = (char) ('0' + d);
+            scaled -= d * div;
+            div /= 10;
+        }
+        ziff[stellen] = 0;
+        if (tiFix < 0) {
+            /* Nullen am Ende weg (Float). */
+            i = stellen - 1;
+            while (i > 0 && ziff[i] == '0') ziff[i--] = 0;
+        }
+    }
+    if (neg) sappend(buf, "-", 40);
+    if (tiSci == 1 || (tiSci == 0 && (exp10 >= 10 || exp10 <= -4))) {
+        /* Wissenschaftlich: d.ddddEexp */
+        char c[2];
+        c[0] = ziff[0]; c[1] = 0;
+        sappend(buf, c, 40);
+        if (ziff[1]) { sappend(buf, ".", 40); sappend(buf, ziff + 1, 40); }
+        sappend(buf, "E", 40);
+        appendLong(buf, exp10, 40);
+        return;
+    }
+    if (tiSci == 2) {
+        /* Engineering: Exponent durch 3 teilbar, 1-3 Stellen davor. */
+        int e3 = exp10 - ((exp10 % 3 + 3) % 3);
+        int vor = exp10 - e3 + 1, k;
+        for (k = 0; k < vor; k++) {
+            char c[2];
+            c[0] = ziff[k] ? ziff[k] : '0'; c[1] = 0;
+            sappend(buf, c, 40);
+        }
+        if (ziff[vor]) {
+            sappend(buf, ".", 40);
+            sappend(buf, ziff + vor, 40);
+        }
+        sappend(buf, "E", 40);
+        appendLong(buf, e3, 40);
+        return;
+    }
+    /* Normal: Punkt an die richtige Stelle setzen. */
+    if (exp10 >= 0) {
+        int k;
+        for (k = 0; k <= exp10; k++) {
+            char c[2];
+            c[0] = (k < stellen && ziff[k]) ? ziff[k] : '0'; c[1] = 0;
+            sappend(buf, c, 40);
+        }
+        if (exp10 + 1 < stellen && ziff[exp10 + 1]) {
+            sappend(buf, ".", 40);
+            sappend(buf, ziff + exp10 + 1, 40);
+        }
+    } else {
+        int k, zeros = -exp10 - 1;
+        sappend(buf, "0.", 40);
+        if (tiFix >= 0) {
+            /* Genau tiFix Nachkomma-Stellen (0.5 Fix 2
+             * ist 0.50, nicht 0.500). */
+            int rest;
+            if (zeros > tiFix) zeros = tiFix;
+            for (k = 0; k < zeros; k++) sappend(buf, "0", 40);
+            rest = tiFix - zeros;
+            for (k = 0; k < rest && ziff[k]; k++) {
+                char c[2];
+                c[0] = ziff[k]; c[1] = 0;
+                sappend(buf, c, 40);
+            }
+            for (; k < rest; k++) sappend(buf, "0", 40);
+        } else {
+            for (k = 0; k < zeros; k++) sappend(buf, "0", 40);
+            sappend(buf, ziff, 40);
+        }
+    }
+}
+
+/* Komplexe Zahl formatieren: Real-Modus zeigt nur reellen Teil
+ * (Fehler, wenn imaginaer - der Parser meldet das vorher),
+ * a+bi und re^(itheta) wie im MODE-Menue gewaehlt. */
+static void
+FmtCx(Cx v, char *buf)
+{
+    char t[40];
+    buf[0] = 0;
+    if (dabs(v.im) < 1e-12 || tiCplx == 0) {
+        FmtNum(v.re, buf);
+        return;
+    }
+    if (tiCplx == 2) {
+        double r = dsqrt(v.re * v.re + v.im * v.im);
+        double th = datan2(v.im, v.re);
+        if (tiDeg) th = th * 180 / TI_PI;
+        FmtNum(r, buf);
+        sappend(buf, "e^(", 64);
+        FmtNum(th, t);
+        sappend(buf, t, 64);
+        sappend(buf, "i)", 64);
+        return;
+    }
+    if (dabs(v.re) >= 1e-12) {
+        FmtNum(v.re, buf);
+        sappend(buf, v.im < 0 ? "-" : "+", 64);
+        FmtNum(dabs(v.im), t);
+        if (!(dabs(v.im) == 1)) sappend(buf, t, 64);
+        sappend(buf, "i", 64);
+    } else {
+        if (v.im == 1) sappend(buf, "i", 64);
+        else if (v.im == -1) sappend(buf, "-i", 64);
+        else {
+            FmtNum(v.im, buf);
+            sappend(buf, "i", 64);
+        }
+    }
+}
+
+/* Bruch-Darstellung fuer >Frac: Kettenbruch-Naeherung mit
+ * Nenner bis 10000, nur wenn sie wirklich passt. */
+static int
+FmtFrac(double x, char *buf)
+{
+    double ax = dabs(x), num, den, rest;
+    long n0 = 0, n1 = 1, d0 = 1, d1 = 0;
+    int i;
+    buf[0] = 0;
+    rest = ax;
+    for (i = 0; i < 40; i++) {
+        double a = dfloor(rest);
+        long n2, d2;
+        if (a > 100000) break;
+        n2 = (long) a * n1 + n0;
+        d2 = (long) a * d1 + d0;
+        if (d2 > 10000 || d2 <= 0) break;
+        n0 = n1; n1 = n2; d0 = d1; d1 = d2;
+        if (dabs(ax - (double) n1 / d1) < 1e-10) break;
+        rest = rest - a;
+        if (rest < 1e-12) break;
+        rest = 1 / rest;
+    }
+    num = (double) n1; den = (double) d1;
+    if (den == 0 || dabs(ax - num / den) > 1e-9) return 0;
+    if (x < 0) sappend(buf, "-", 40);
+    appendLong(buf, n1, 40);
+    if (d1 != 1) {
+        sappend(buf, "/", 40);
+        appendLong(buf, d1, 40);
+    }
+    return 1;
+}
+
+/* Grad/Minuten/Sekunden fuer >DMS. */
+static void
+FmtDMS(double grad, char *buf)
+{
+    double a = dabs(grad), g, m, s;
+    char t[40];
+    buf[0] = 0;
+    if (grad < 0) sappend(buf, "-", 48);
+    g = dfloor(a);
+    m = dfloor((a - g) * 60);
+    s = ((a - g) * 60 - m) * 60;
+    FmtNum(g, t); sappend(buf, t, 48);
+    sappend(buf, "d", 48);
+    FmtNum(m, t); sappend(buf, t, 48);
+    sappend(buf, "'", 48);
+    FmtNum(dround(s, 2), t); sappend(buf, t, 48);
+    sappend(buf, "\"", 48);
+}
+
+/* ---------------- Werte: Skalar oder Liste ---------------- */
+
+/* Listen in Ausdruecken: hoechstens 12 Werte. Klein halten,
+ * weil Val auf dem knappen UI-Thread-Stapel liegt (args[4]
+ * in ParseAtom); Statistik-Listen L1..L6 fassen 64. */
+#define VALMAX 12
+typedef struct {
+    int kind;               /* 0 Skalar, 1 Liste */
+    Cx c;
+    int n;
+    double v[VALMAX];       /* Listenwerte (reell) */
+} Val;
+
+static void
+ValScalar(Val *o, double re, double im)
+{
+    int i;
+    o->kind = 0; o->c.re = re; o->c.im = im; o->n = 0;
+    /* Listenfelder deterministisch nullen (1.3): Val liegt
+     * auf dem Stapel; uninitialisierte double-Felder sind
+     * auf einem System 0 und auf dem anderen Muell (NaN),
+     * und genau so ein Unterschied darf nie einen Fehler
+     * wie Johannes' falsches ERR:OVERFLOW erzeugen. */
+    for (i = 0; i < VALMAX; i++) o->v[i] = 0;
+}
+
+/* Skalar aus einer komplexen Variablen (Ans, A..Z, Theta):
+ * kind/n/v ausdruecklich setzen statt nur c zu kopieren. */
+static void
+ValCx(Val *o, Cx c)
+{
+    ValScalar(o, c.re, c.im);
+}
+
+static double
+ValReal(Val *o)
+{
+    if (o->kind != 0) { calcErr = ERR_DATA; return 0; }
+    if (dabs(o->c.im) > 1e-12 && tiCplx == 0) {
+        /* Im Real-Modus ist ein imaginaeres Ergebnis ein Fehler,
+         * wie beim Vorbild (dort DOMAIN bzw. NONREAL ANS). */
+        calcErr = ERR_DOMAIN;
+        return 0;
+    }
+    return o->c.re;
+}
+
+/* ---------------- Komplexe Grundrechen ---------------- */
+
+static Cx
+CxAdd(Cx a, Cx b) { Cx r; r.re = a.re + b.re; r.im = a.im + b.im; return r; }
+static Cx
+CxSub(Cx a, Cx b) { Cx r; r.re = a.re - b.re; r.im = a.im - b.im; return r; }
+static Cx
+CxMul(Cx a, Cx b)
+{
+    Cx r;
+    r.re = a.re * b.re - a.im * b.im;
+    r.im = a.re * b.im + a.im * b.re;
+    return r;
+}
+static Cx
+CxDiv(Cx a, Cx b)
+{
+    Cx r;
+    double d = b.re * b.re + b.im * b.im;
+    if (d == 0) { calcErr = ERR_DIVZERO; r.re = 0; r.im = 0; return r; }
+    r.re = (a.re * b.re + a.im * b.im) / d;
+    r.im = (a.im * b.re - a.re * b.im) / d;
+    return r;
+}
+static double
+CxAbs(Cx a) { return dsqrt(a.re * a.re + a.im * a.im); }
+
+/* Komplexe Potenz ueber Polarform; ganzzahlige Exponenten exakt. */
+static Cx
+CxPow(Cx a, Cx b)
+{
+    Cx r;
+    double betrag, winkel, rb, wb;
+    if (dabs(b.im) < 1e-15 && disint(b.re) && dabs(b.re) <= 1000) {
+        long n = (long) dfloor(b.re + 0.5), i;
+        int neg = 0;
+        r.re = 1; r.im = 0;
+        if (n < 0) { neg = 1; n = -n; }
+        for (i = 0; i < n; i++) r = CxMul(r, a);
+        if (neg) {
+            Cx one; one.re = 1; one.im = 0;
+            r = CxDiv(one, r);
+        }
+        return r;
+    }
+    if (a.re == 0 && a.im == 0) {
+        if (b.re <= 0) calcErr = ERR_DOMAIN;
+        r.re = 0; r.im = 0; return r;
+    }
+    betrag = CxAbs(a);
+    winkel = datan2(a.im, a.re);
+    rb = dexp(b.re * dln(betrag) - b.im * winkel);
+    wb = b.im * dln(betrag) + b.re * winkel;
+    r.re = rb * dcos(wb);
+    r.im = rb * dsin(wb);
+    return r;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode4")
+#endif
+/* ---------------- Parser ----------------
+ * Grammatik (wie beim Vorbild, mit impliziter Multiplikation):
+ *   Vergleich := Summe ( (=|!=|<|>|<=|>=) Summe )?
+ *   Summe     := Produkt ( (+|-) Produkt )*
+ *   Produkt   := Potenz ( (*|/|nPr|nCr) Potenz | Potenz )*
+ *   Potenz    := Postfix ( ^ Potenz )?        (rechtsassoziativ)
+ *   Postfix   := Atom ( ! | % | ^-1 | ^2 | ^3 | T )*
+ *   Atom      := Zahl | Variable | Funktion(...) | ( Ausdruck )
+ *              | { Liste } | L1..L6 | [A](r,c) | pi | e | i | Ans
+ * Das Minus vor einer Zahl ist die Negation (-) des Vorbilds;
+ * ein normales Minus am Anfang wird genauso gelesen.
+ */
+
+static const char *pS;
+static int pPos;
+static double pXVal;        /* Wert von X beim Graphen/Zeichnen */
+static int pHasX;
+static int pDepth;
+/* Rekursionsgrenzen (1.2, KR-07): Jeder Parser-Schritt legt
+ * Wert-Strukturen (Val, args[4]) auf den UI-Thread-Stapel.
+ * Die alte Grenze von 60 Ebenen war weit mehr, als der
+ * Stapel traegt - tief verschachtelte Ausdruecke und
+ * Y-Selbstbezuege (Y1=Y1, Y1=Y2 mit Y2=Y1) liefen in den
+ * Stapel statt in eine Fehlermeldung. 12 Atom-Ebenen und
+ * 6 ineinander geschachtelte Auswertungen (Y-Ketten,
+ * seq/nDeriv/fnInt) reichen fuer jeden sinnvollen Ausdruck
+ * und bleiben mit dem groesseren UI-Stapel (ti84.goc)
+ * sicher darunter. */
+#define TI_MAX_DEPTH 12
+#define TI_MAX_EVAL  6
+static int pEvalDepth;
+static int pYActive[NYFUNC];  /* Y-Funktion gerade in Auswertung */
+
+static void ParseExpr(Val *out);
+static void ParseCompare(Val *out);
+
+static void
+SkipSpace(void)
+{
+    while (pS[pPos] == ' ') pPos++;
+}
+
+static int
+Peek(void)
+{
+    SkipSpace();
+    return (unsigned char) pS[pPos];
+}
+
+/* Winkel in die interne Rechnung (Bogenmass) bzw. zurueck. */
+static double
+ToRad(double a) { return tiDeg ? a * TI_PI / 180 : a; }
+static double
+FromRad(double a) { return tiDeg ? a * 180 / TI_PI : a; }
+
+/* Statistik-Helfer, weiter unten definiert. */
+static int ListStats(int idx, double *mean, double *sx, double *sigma,
+                     double *n, double *sum, double *sumsq);
+static double EvalYAt(int yi, double x);
+static double FuncAt(const char *expr, double x, int *err);
+
+/* Funktionsnamen und ihre Kennungen. */
+enum {
+    F_SIN, F_COS, F_TAN, F_ASIN, F_ACOS, F_ATAN,
+    F_SINH, F_COSH, F_TANH, F_ASINH, F_ACOSH, F_ATANH,
+    F_LOG, F_LN, F_SQRT, F_ABS, F_INT, F_IPART, F_FPART,
+    F_ROUND, F_MIN, F_MAX, F_LCM, F_GCD, F_RAND, F_RANDINT,
+    F_RANDNORM, F_RANDBIN, F_CONJ, F_REAL, F_IMAG, F_ANGLE,
+    F_MEAN, F_MEDIAN, F_STDDEV, F_VARIANCE, F_SUM, F_PROD,
+    F_DET, F_CUMSUM, F_DELTALIST, F_SORTA, F_SORTD, F_DIM,
+    F_SEQ, F_NDERIV, F_FNINT, F_FMIN, F_FMAX, F_SOLVE,
+    F_NORMPDF, F_NORMCDF, F_INVNORM, F_TPDF, F_TCDF,
+    F_CHI2PDF, F_CHI2CDF, F_BINOMPDF, F_BINOMCDF,
+    F_POISSONPDF, F_POISSONCDF, F_LOGBASE, F_CBRT, F_XROOT,
+    F_RPR, F_RPTH, F_PRX, F_PRY, F_ZTEST, F_TTEST, F_MOD,
+    F_NPRF, F_NCRF
+};
+
+static const struct { const char *name; int id; } funcTab[] = {
+    { "sin", F_SIN }, { "cos", F_COS }, { "tan", F_TAN },
+    { "asin", F_ASIN }, { "acos", F_ACOS }, { "atan", F_ATAN },
+    { "sinh", F_SINH }, { "cosh", F_COSH }, { "tanh", F_TANH },
+    { "asinh", F_ASINH }, { "acosh", F_ACOSH }, { "atanh", F_ATANH },
+    { "log", F_LOG }, { "ln", F_LN }, { "sqrt", F_SQRT },
+    { "abs", F_ABS }, { "int", F_INT }, { "iPart", F_IPART },
+    { "fPart", F_FPART }, { "round", F_ROUND }, { "min", F_MIN },
+    { "max", F_MAX }, { "lcm", F_LCM }, { "gcd", F_GCD },
+    { "rand", F_RAND }, { "randInt", F_RANDINT },
+    { "randNorm", F_RANDNORM }, { "randBin", F_RANDBIN },
+    { "conj", F_CONJ }, { "real", F_REAL }, { "imag", F_IMAG },
+    { "angle", F_ANGLE }, { "mean", F_MEAN }, { "median", F_MEDIAN },
+    { "stdDev", F_STDDEV }, { "variance", F_VARIANCE },
+    { "sum", F_SUM }, { "prod", F_PROD }, { "det", F_DET },
+    { "cumSum", F_CUMSUM }, { "deltaList", F_DELTALIST },
+    { "SortA", F_SORTA }, { "SortD", F_SORTD }, { "dim", F_DIM },
+    { "seq", F_SEQ }, { "nDeriv", F_NDERIV }, { "fnInt", F_FNINT },
+    { "fMin", F_FMIN }, { "fMax", F_FMAX }, { "solve", F_SOLVE },
+    { "normalpdf", F_NORMPDF }, { "normalcdf", F_NORMCDF },
+    { "invNorm", F_INVNORM }, { "tpdf", F_TPDF }, { "tcdf", F_TCDF },
+    { "chi2pdf", F_CHI2PDF }, { "chi2cdf", F_CHI2CDF },
+    { "binompdf", F_BINOMPDF }, { "binomcdf", F_BINOMCDF },
+    { "poissonpdf", F_POISSONPDF }, { "poissoncdf", F_POISSONCDF },
+    { "logBASE", F_LOGBASE }, { "cbrt", F_CBRT },
+    { "R>Pr", F_RPR }, { "R>Ptheta", F_RPTH },
+    { "P>Rx", F_PRX }, { "P>Ry", F_PRY },
+    { "ZTest", F_ZTEST }, { "TTest", F_TTEST },
+    { "mod", F_MOD }, { "nPr", F_NPRF }, { "nCr", F_NCRF },
+    { 0, 0 }
+};
+
+/* Bezeichner lesen: Buchstaben, Ziffern und > (fuer R>Pr). */
+static int
+ReadIdent(char *buf, int max)
+{
+    int n = 0;
+    SkipSpace();
+    while (pS[pPos]) {
+        char c = pS[pPos];
+        int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9' && n > 0) || c == '>';
+        if (!ok) break;
+        if (n < max - 1) buf[n++] = c;
+        pPos++;
+    }
+    buf[n] = 0;
+    return n;
+}
+
+/* Listenwerte aus einem Val holen; Skalar wird 1-elementig. */
+static int
+ValToList(Val *v, double *dst, int max)
+{
+    int i, n;
+    if (v->kind == 0) {
+        if (max < 1) return 0;
+        dst[0] = ValReal(v);
+        return 1;
+    }
+    n = v->n < max ? v->n : max;
+    for (i = 0; i < n; i++) dst[i] = v->v[i];
+    return n;
+}
+
+
+static double FnSin(double a) { return dsin(ToRad(a)); }
+static double FnCos(double a) { return dcos(ToRad(a)); }
+static double FnTan(double a) { return dtan(ToRad(a)); }
+static double FnAsin(double a) { return FromRad(dasin(a)); }
+static double FnAcos(double a) { return FromRad(dacos(a)); }
+static double FnAtan(double a) { return FromRad(datan(a)); }
+static double FnLog(double a) { return dlog10(a); }
+static double FnLn(double a) { return dln(a); }
+static double FnSqrt(double a) { return dsqrt(a); }
+static double FnAbs(double a) { return dabs(a); }
+static double FnInt(double a) { return dfloor(a); }
+static double FnIPart(double a) { return a < 0 ? dceil(a) : dfloor(a); }
+static double FnFPart(double a) { return a - FnIPart(a); }
+static double FnCbrt(double a)
+{
+    if (a < 0) return -dpow(-a, 1.0 / 3.0);
+    return dpow(a, 1.0 / 3.0);
+}
+
+/* Eine reelle Funktion elementweise auf Skalar/Liste anwenden.
+ * Bewusst ueber die Funktionsnummer statt Funktionszeiger:
+ * Zeiger auf Funktionen in anderen Code-Ressourcen werden
+ * unter GEOS nicht zuverlaessig relokiert (KR-07 bei sin). */
+static double
+CallReal(int id, double a)
+{
+    switch (id) {
+    case F_SIN: return FnSin(a);
+    case F_COS: return FnCos(a);
+    case F_TAN: return FnTan(a);
+    case F_ASIN: return FnAsin(a);
+    case F_ACOS: return FnAcos(a);
+    case F_ATAN: return FnAtan(a);
+    case F_SINH: return dsinh(a);
+    case F_COSH: return dcosh(a);
+    case F_TANH: return dtanh(a);
+    case F_ASINH: return dasinh(a);
+    case F_ACOSH: return dacosh(a);
+    case F_ATANH: return datanh(a);
+    case F_LOG: return FnLog(a);
+    case F_LN: return FnLn(a);
+    case F_SQRT: return FnSqrt(a);
+    case F_CBRT: return FnCbrt(a);
+    case F_ABS: return FnAbs(a);
+    case F_INT: return FnInt(a);
+    case F_IPART: return FnIPart(a);
+    case F_FPART: return FnFPart(a);
+    default: calcErr = ERR_SYNTAX; return 0;
+    }
+}
+
+static void
+ApplyReal(Val *o, int id)
+{
+    int i;
+    if (o->kind == 1) {
+        if (o->n < 0) o->n = 0;
+        if (o->n > VALMAX) o->n = VALMAX;
+        for (i = 0; i < o->n; i++) {
+            o->v[i] = CallReal(id, o->v[i]);
+            if (calcErr) return;
+        }
+    } else if (dabs(o->c.im) < 1e-15) {
+        o->c.re = CallReal(id, o->c.re);
+    } else {
+        calcErr = ERR_DATA;
+    }
+}
+
+/* Matrix-Determinante (Gauss) und Rangform weiter unten. */
+static double MatDet(int mi);
+static int MatInverse(int mi, double out[MATMAX][MATMAX]);
+static void MatRref(int mi, int reduced, double out[MATMAX][MATMAX],
+                    int *or_, int *oc);
+
+/* Argumente einer Funktion lesen: ( a, b, c ... ), bis zu 6.
+ * Liefert die Anzahl; Klammern werden mitgelesen. */
+static int
+ParseArgs(Val *args, int maxArgs)
+{
+    int n = 0;
+    if (Peek() != '(') { calcErr = ERR_SYNTAX; return 0; }
+    pPos++;
+    if (Peek() == ')') { pPos++; return 0; }
+    for (;;) {
+        if (n >= maxArgs) { calcErr = ERR_SYNTAX; return n; }
+        ParseExpr(&args[n]);
+        n++;
+        if (calcErr) return n;
+        if (Peek() == ',') { pPos++; continue; }
+        if (Peek() == ')') { pPos++; return n; }
+        calcErr = ERR_SYNTAX;
+        return n;
+    }
+}
+
+/* Rohtext eines Arguments bis zum Komma auf Klammerebene 0
+ * herausschneiden (fuer seq/nDeriv/fnInt/fMin/fMax/solve, die
+ * den Ausdruck mehrfach mit anderem X auswerten muessen). */
+static void
+CaptureArg(char *dst, int max)
+{
+    int depth = 0, n = 0;
+    SkipSpace();
+    while (pS[pPos]) {
+        char c = pS[pPos];
+        if (c == '(' || c == '{') depth++;
+        else if (c == ')' || c == '}') {
+            if (depth == 0) break;
+            depth--;
+        } else if (c == ',' && depth == 0) break;
+        if (n < max - 1) dst[n++] = c;
+        pPos++;
+    }
+    dst[n] = 0;
+    /* Leerzeichen am Ende weg */
+    while (n > 0 && dst[n - 1] == ' ') dst[--n] = 0;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode5")
+#endif
+/* Ausgewertete Funktion anwenden. args sind schon geparst,
+ * ausser bei den Sonderformen (seq & Co.), die ApplyFunc
+ * gar nicht erst erreichen. */
+/* Gemeinsamer Datenpuffer fuer Statistik-Funktionen;
+ * ApplyFunc ruft sich nicht selbst auf, also kein Stapel. */
+static double datBuf[LISTMAX];
+
+static void
+ApplyFunc(int id, Val *args, int na, Val *out)
+{
+    double a, b, c, d;
+    int i, need;
+    ValScalar(out, 0, 0);
+    /* Argumentzahl zuerst pruefen (1.2): sin() oder min(1)
+     * lasen in 1.1 uninitialisierte args-Werte - ein
+     * KR-07-Kandidat. Jede Funktion nennt ihr Minimum;
+     * rand/randNorm duerfen ohne Argumente stehen. */
+    switch (id) {
+    case F_RAND: case F_RANDNORM: need = 0; break;
+    case F_RANDINT: case F_RANDBIN: case F_NORMCDF:
+    case F_TPDF: case F_CHI2PDF: case F_POISSONPDF:
+    case F_POISSONCDF: case F_LOGBASE: case F_RPR:
+    case F_RPTH: case F_PRX: case F_PRY: case F_MOD:
+    case F_NPRF: case F_NCRF: need = 2; break;
+    case F_TCDF: case F_CHI2CDF: case F_BINOMPDF:
+    case F_BINOMCDF: need = 3; break;
+    default: need = 1; break;
+    }
+    if (na < need) { calcErr = ERR_SYNTAX; return; }
+    switch (id) {
+    case F_SIN: *out = args[0]; ApplyReal(out, id); return;
+    case F_COS: *out = args[0]; ApplyReal(out, id); return;
+    case F_TAN: *out = args[0]; ApplyReal(out, id); return;
+    case F_ASIN: *out = args[0]; ApplyReal(out, id); return;
+    case F_ACOS: *out = args[0]; ApplyReal(out, id); return;
+    case F_ATAN: *out = args[0]; ApplyReal(out, id); return;
+    case F_SINH: *out = args[0]; ApplyReal(out, id); return;
+    case F_COSH: *out = args[0]; ApplyReal(out, id); return;
+    case F_TANH: *out = args[0]; ApplyReal(out, id); return;
+    case F_ASINH: *out = args[0]; ApplyReal(out, id); return;
+    case F_ACOSH: *out = args[0]; ApplyReal(out, id); return;
+    case F_ATANH: *out = args[0]; ApplyReal(out, id); return;
+    case F_LOG:
+        if (na >= 2) {  /* log(x, Basis) wie beim Vorbild */
+            a = ValReal(&args[0]); b = ValReal(&args[1]);
+            if (a <= 0 || b <= 0 || b == 1) calcErr = ERR_DOMAIN;
+            else ValScalar(out, dln(a) / dln(b), 0);
+            return;
+        }
+        *out = args[0]; ApplyReal(out, id); return;
+    case F_LN: *out = args[0]; ApplyReal(out, id); return;
+    case F_SQRT:
+        if (args[0].kind == 0 && dabs(args[0].c.im) > 1e-15) {
+            Cx half; half.re = 0.5; half.im = 0;
+            out->c = CxPow(args[0].c, half);
+            return;
+        }
+        if (args[0].kind == 0 && args[0].c.re < 0 && tiCplx != 0) {
+            ValScalar(out, 0, dsqrt(-args[0].c.re));
+            return;
+        }
+        *out = args[0]; ApplyReal(out, id); return;
+    case F_CBRT: *out = args[0]; ApplyReal(out, id); return;
+    case F_ABS:
+        if (args[0].kind == 0) {
+            ValScalar(out, CxAbs(args[0].c), 0);
+            return;
+        }
+        *out = args[0]; ApplyReal(out, id); return;
+    case F_INT: *out = args[0]; ApplyReal(out, id); return;
+    case F_IPART: *out = args[0]; ApplyReal(out, id); return;
+    case F_FPART: *out = args[0]; ApplyReal(out, id); return;
+    case F_ROUND: {
+        int st = na >= 2 ? (int) ValReal(&args[1]) : 0;
+        if (args[0].kind == 1) {
+            *out = args[0];
+            for (i = 0; i < out->n; i++) out->v[i] = dround(out->v[i], st);
+        } else {
+            ValScalar(out, dround(ValReal(&args[0]), st),
+                      dround(args[0].c.im, st));
+        }
+        return;
+    }
+    case F_MIN: case F_MAX: {
+        double best;
+        if (na == 1 && args[0].kind == 1) {
+            best = args[0].v[0];
+            for (i = 1; i < args[0].n; i++)
+                if (id == F_MIN ? args[0].v[i] < best
+                                : args[0].v[i] > best)
+                    best = args[0].v[i];
+            ValScalar(out, best, 0);
+        } else if (na >= 2) {
+            a = ValReal(&args[0]); b = ValReal(&args[1]);
+            ValScalar(out, id == F_MIN ? (a < b ? a : b)
+                                       : (a > b ? a : b), 0);
+        } else {
+            ValScalar(out, ValReal(&args[0]), 0);
+        }
+        return;
+    }
+    case F_LCM: case F_GCD: {
+        if (na == 1 && args[0].kind == 1) {
+            double r = args[0].v[0];
+            for (i = 1; i < args[0].n; i++)
+                r = id == F_GCD ? dgcd2(r, args[0].v[i])
+                                : dlcm2(r, args[0].v[i]);
+            ValScalar(out, r, 0);
+        } else if (na >= 2) {
+            a = ValReal(&args[0]); b = ValReal(&args[1]);
+            ValScalar(out, id == F_GCD ? dgcd2(a, b) : dlcm2(a, b), 0);
+        } else {
+            ValScalar(out, dabs(ValReal(&args[0])), 0);
+        }
+        return;
+    }
+    case F_RAND:
+        if (na >= 1) {
+            int n = (int) ValReal(&args[0]);
+            if (n < 1 || n > VALMAX) { calcErr = ERR_DIM; return; }
+            out->kind = 1; out->n = n;
+            for (i = 0; i < n; i++) out->v[i] = drand();
+        } else ValScalar(out, drand(), 0);
+        return;
+    case F_RANDINT: {
+        long lo, hi, cnt = 1;
+        if (!dfinite(ValReal(&args[0])) || !dfinite(ValReal(&args[1]))
+            || dabs(ValReal(&args[0])) > 1e9
+            || dabs(ValReal(&args[1])) > 1e9) {
+            calcErr = ERR_DOMAIN; return;
+        }
+        lo = (long) ValReal(&args[0]);
+        hi = (long) ValReal(&args[1]);
+        if (na >= 3) cnt = (long) ValReal(&args[2]);
+        if (hi < lo || hi - lo > 1000000000L
+            || cnt < 1 || cnt > VALMAX) {
+            calcErr = ERR_DOMAIN; return;
+        }
+        if (cnt == 1) {
+            ValScalar(out, lo + (long) (drand() * (hi - lo + 1)), 0);
+        } else {
+            out->kind = 1; out->n = (int) cnt;
+            for (i = 0; i < cnt; i++)
+                out->v[i] = lo + (long) (drand() * (hi - lo + 1));
+        }
+        return;
+    }
+    case F_RANDNORM: {
+        /* Box-Muller */
+        double u1 = drand(), u2 = drand();
+        a = na >= 1 ? ValReal(&args[0]) : 0;
+        b = na >= 2 ? ValReal(&args[1]) : 1;
+        if (u1 <= 0) u1 = 1e-12;
+        ValScalar(out, a + b * dsqrt(-2 * dln(u1)) * dcos(2 * TI_PI * u2), 0);
+        return;
+    }
+    case F_RANDBIN: {
+        long n, k = 0, j;
+        /* Versuche begrenzen, sonst haengt randBin(1e9,.5). */
+        if (!dfinite(ValReal(&args[0]))
+            || ValReal(&args[0]) < 0 || ValReal(&args[0]) > 100000) {
+            calcErr = ERR_DOMAIN; return;
+        }
+        n = (long) ValReal(&args[0]);
+        a = ValReal(&args[1]);
+        if (a < 0 || a > 1) { calcErr = ERR_DOMAIN; return; }
+        for (j = 0; j < n; j++) if (drand() < a) k++;
+        ValScalar(out, (double) k, 0);
+        return;
+    }
+    case F_CONJ:
+        ValScalar(out, args[0].c.re, -args[0].c.im); return;
+    case F_REAL:
+        ValScalar(out, args[0].c.re, 0); return;
+    case F_IMAG:
+        ValScalar(out, args[0].c.im, 0); return;
+    case F_ANGLE:
+        ValScalar(out, FromRad(datan2(args[0].c.im, args[0].c.re)), 0);
+        return;
+    case F_MEAN: case F_MEDIAN: case F_STDDEV:
+    case F_VARIANCE: case F_SUM: case F_PROD: {
+        double *dat = datBuf;
+        int n = ValToList(&args[0], dat, LISTMAX);
+        double s = 0, sq = 0, mean;
+        if (n == 0) { calcErr = ERR_DIM; return; }
+        for (i = 0; i < n; i++) { s += dat[i]; sq += dat[i] * dat[i]; }
+        mean = s / n;
+        if (id == F_SUM) ValScalar(out, s, 0);
+        else if (id == F_MEAN) ValScalar(out, mean, 0);
+        else if (id == F_PROD) {
+            double p = 1;
+            for (i = 0; i < n; i++) p *= dat[i];
+            ValScalar(out, p, 0);
+        } else if (id == F_MEDIAN) {
+            int j;
+            for (i = 0; i < n; i++)
+                for (j = i + 1; j < n; j++)
+                    if (dat[j] < dat[i]) {
+                        double t = dat[i]; dat[i] = dat[j]; dat[j] = t;
+                    }
+            ValScalar(out, n & 1 ? dat[n / 2]
+                                 : (dat[n / 2 - 1] + dat[n / 2]) / 2, 0);
+        } else {
+            double var;
+            if (n < 2) { calcErr = ERR_DIM; return; }
+            var = (sq - n * mean * mean) / (n - 1);
+            if (var < 0) var = 0;
+            ValScalar(out, id == F_VARIANCE ? var : dsqrt(var), 0);
+        }
+        return;
+    }
+    case F_CUMSUM: case F_DELTALIST: {
+        double *dat = datBuf;
+        int n = ValToList(&args[0], dat, LISTMAX);
+        if (id == F_CUMSUM) {
+            double s = 0;
+            out->kind = 1;
+            out->n = n > VALMAX ? VALMAX : n;
+            for (i = 0; i < out->n; i++) { s += dat[i]; out->v[i] = s; }
+        } else {
+            if (n < 2) { calcErr = ERR_DIM; return; }
+            out->kind = 1;
+            out->n = (n - 1) > VALMAX ? VALMAX : n - 1;
+            for (i = 0; i < out->n; i++) out->v[i] = dat[i + 1] - dat[i];
+        }
+        return;
+    }
+    case F_SORTA: case F_SORTD: {
+        double *dat = datBuf;
+        int n = ValToList(&args[0], dat, LISTMAX), j;
+        for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++)
+                if (id == F_SORTA ? dat[j] < dat[i] : dat[j] > dat[i]) {
+                    double t = dat[i]; dat[i] = dat[j]; dat[j] = t;
+                }
+        out->kind = 1;
+        out->n = n > VALMAX ? VALMAX : n;
+        for (i = 0; i < out->n; i++) out->v[i] = dat[i];
+        return;
+    }
+    case F_DIM:
+        ValScalar(out, args[0].kind == 1 ? args[0].n : 1, 0);
+        return;
+    case F_NORMPDF:
+        a = ValReal(&args[0]);
+        b = na >= 2 ? ValReal(&args[1]) : 0;
+        c = na >= 3 ? ValReal(&args[2]) : 1;
+        ValScalar(out, normPdf(a, b, c), 0);
+        return;
+    case F_NORMCDF:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        c = na >= 3 ? ValReal(&args[2]) : 0;
+        d = na >= 4 ? ValReal(&args[3]) : 1;
+        ValScalar(out, normCdf(a, b, c, d), 0);
+        return;
+    case F_INVNORM:
+        a = ValReal(&args[0]);
+        b = na >= 2 ? ValReal(&args[1]) : 0;
+        c = na >= 3 ? ValReal(&args[2]) : 1;
+        ValScalar(out, invNorm(a, b, c), 0);
+        return;
+    case F_TPDF:
+        ValScalar(out, tPdf(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_TCDF:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        c = ValReal(&args[2]);
+        ValScalar(out, tCdf1(b, c) - tCdf1(a, c), 0);
+        return;
+    case F_CHI2PDF:
+        ValScalar(out, chi2Pdf(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_CHI2CDF:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        c = ValReal(&args[2]);
+        ValScalar(out, chi2Cdf1(b, c) - chi2Cdf1(a, c), 0);
+        return;
+    case F_BINOMPDF:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        c = ValReal(&args[2]);
+        ValScalar(out, binomPdf(a, b, c), 0);
+        return;
+    case F_BINOMCDF:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        c = ValReal(&args[2]);
+        ValScalar(out, binomCdf(a, b, c), 0);
+        return;
+    case F_POISSONPDF:
+        ValScalar(out, poissonPdf(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_POISSONCDF:
+        ValScalar(out, poissonCdf(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_LOGBASE:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        if (a <= 0 || b <= 0 || b == 1) calcErr = ERR_DOMAIN;
+        else ValScalar(out, dln(a) / dln(b), 0);
+        return;
+    case F_RPR:  /* R>Pr(x,y) = sqrt(x^2+y^2) */
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        ValScalar(out, dsqrt(a * a + b * b), 0);
+        return;
+    case F_RPTH: /* R>Ptheta(x,y) = Winkel */
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        ValScalar(out, FromRad(datan2(b, a)), 0);
+        return;
+    case F_PRX:  /* P>Rx(r,theta) */
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        ValScalar(out, a * dcos(ToRad(b)), 0);
+        return;
+    case F_PRY:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        ValScalar(out, a * dsin(ToRad(b)), 0);
+        return;
+    case F_MOD:
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        if (b == 0) calcErr = ERR_DIVZERO;
+        else ValScalar(out, a - b * dfloor(a / b), 0);
+        return;
+    case F_NPRF:
+        ValScalar(out, dnpr(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_NCRF:
+        ValScalar(out, dncr(ValReal(&args[0]), ValReal(&args[1])), 0);
+        return;
+    case F_ZTEST: case F_TTEST: {
+        /* ZTest(mu0, sigma) bzw. TTest(mu0) auf L1: liefert den
+         * z- bzw. t-Wert; p steht danach in tiRegR. */
+        double mean, sx, sigma, n, sum, sumsq, mu0, se, z;
+        if (!ListStats(0, &mean, &sx, &sigma, &n, &sum, &sumsq)) {
+            calcErr = ERR_DIM; return;
+        }
+        mu0 = ValReal(&args[0]);
+        if (id == F_ZTEST) {
+            double sg = na >= 2 ? ValReal(&args[1]) : sigma;
+            if (sg <= 0) { calcErr = ERR_DOMAIN; return; }
+            se = sg / dsqrt(n);
+            z = (mean - mu0) / se;
+            tiRegR = 2 * (1 - normCdf(-1e9, dabs(z), 0, 1));
+        } else {
+            if (sx <= 0) { calcErr = ERR_DOMAIN; return; }
+            se = sx / dsqrt(n);
+            z = (mean - mu0) / se;
+            tiRegR = 2 * (1 - tCdf1(dabs(z), n - 1));
+        }
+        tiStatMean = mean; tiStatSx = sx; tiStatN = n;
+        ValScalar(out, z, 0);
+        return;
+    }
+    default:
+        calcErr = ERR_SYNTAX;
+        return;
+    }
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode6")
+#endif
+/* Sonderformen mit Rohtext-Ausdruck: seq, nDeriv, fnInt,
+ * fMin, fMax, solve. Die Klammer steht schon bereit. */
+static void
+ParseSpecial(int id, Val *out)
+{
+    char expr[EXPRMAX];
+    Val args[4];
+    int na = 0;
+    ValScalar(out, 0, 0);
+    if (Peek() != '(') { calcErr = ERR_SYNTAX; return; }
+    pPos++;
+    CaptureArg(expr, EXPRMAX);
+    /* Restliche Argumente normal parsen. */
+    while (Peek() == ',') {
+        char name[8];
+        pPos++;
+        /* Variablenname (X) bei seq/nDeriv/fnInt ueberspringen:
+         * ein einzelner Buchstabe, dem ein Komma folgt. */
+        SkipSpace();
+        if (na == 0 && (id == F_SEQ || id == F_NDERIV || id == F_FNINT
+                        || id == F_FMIN || id == F_FMAX || id == F_SOLVE)) {
+            int save = pPos;
+            ReadIdent(name, 8);
+            if (slen(name) == 1 && Peek() == ',') {
+                continue;   /* war der Variablenname */
+            }
+            pPos = save;
+        }
+        if (na >= 4) { calcErr = ERR_SYNTAX; return; }
+        ParseExpr(&args[na]);
+        na++;
+        if (calcErr) return;
+    }
+    if (Peek() != ')') { calcErr = ERR_SYNTAX; return; }
+    pPos++;
+    if (id == F_SEQ) {
+        double start, end, step = 1, x;
+        int n = 0;
+        if (na < 2) { calcErr = ERR_SYNTAX; return; }
+        start = ValReal(&args[0]);
+        end = ValReal(&args[1]);
+        if (na >= 3) step = ValReal(&args[2]);
+        if (step == 0) { calcErr = ERR_DOMAIN; return; }
+        out->kind = 1; out->n = 0;
+        for (x = start; step > 0 ? x <= end + 1e-12 : x >= end - 1e-12;
+             x += step) {
+            int err = 0;
+            double y = FuncAt(expr, x, &err);
+            if (err) { calcErr = err; return; }
+            if (n >= VALMAX) { calcErr = ERR_DIM; return; }
+            out->v[n++] = y;
+        }
+        out->n = n;
+        return;
+    }
+    if (id == F_NDERIV) {
+        double x, h = 1e-5, y1, y2;
+        int e1 = 0, e2 = 0;
+        if (na < 1) { calcErr = ERR_SYNTAX; return; }
+        x = ValReal(&args[0]);
+        if (na >= 2) h = ValReal(&args[1]);
+        y1 = FuncAt(expr, x + h, &e1);
+        y2 = FuncAt(expr, x - h, &e2);
+        if (e1 || e2) { calcErr = ERR_DOMAIN; return; }
+        ValScalar(out, (y1 - y2) / (2 * h), 0);
+        return;
+    }
+    if (id == F_FNINT) {
+        double a, b, h, s = 0;
+        int i, n = 200, err = 0;
+        if (na < 2) { calcErr = ERR_SYNTAX; return; }
+        a = ValReal(&args[0]); b = ValReal(&args[1]);
+        h = (b - a) / n;
+        for (i = 0; i <= n; i++) {
+            double y = FuncAt(expr, a + i * h, &err);
+            double w = (i == 0 || i == n) ? 1 : (i & 1 ? 4 : 2);
+            if (err) { calcErr = err; return; }
+            s += w * y;
+        }
+        ValScalar(out, s * h / 3, 0);
+        return;
+    }
+    if (id == F_FMIN || id == F_FMAX || id == F_SOLVE) {
+        double lo, hi, bestX = 0, bestY = 0, x;
+        int i, err = 0, first = 1;
+        if (na < 2) { calcErr = ERR_SYNTAX; return; }
+        lo = ValReal(&args[0]); hi = ValReal(&args[1]);
+        if (id == F_SOLVE) {
+            /* Nullstelle per Bisektion, braucht Vorzeichenwechsel. */
+            double flo = FuncAt(expr, lo, &err), fhi, mid, fm;
+            if (err) { calcErr = err; return; }
+            fhi = FuncAt(expr, hi, &err);
+            if (err) { calcErr = err; return; }
+            if (flo * fhi > 0) { calcErr = ERR_DOMAIN; return; }
+            for (i = 0; i < 80; i++) {
+                mid = (lo + hi) / 2;
+                fm = FuncAt(expr, mid, &err);
+                if (err) { calcErr = err; return; }
+                if (flo * fm <= 0) { hi = mid; fhi = fm; }
+                else { lo = mid; flo = fm; }
+            }
+            ValScalar(out, (lo + hi) / 2, 0);
+            return;
+        }
+        /* fMin/fMax: erst grob abtasten, dann goldener Schnitt. */
+        for (i = 0; i <= 100; i++) {
+            double y;
+            x = lo + (hi - lo) * i / 100;
+            y = FuncAt(expr, x, &err);
+            if (err) continue;
+            if (first || (id == F_FMIN ? y < bestY : y > bestY)) {
+                bestY = y; bestX = x; first = 0;
+            }
+        }
+        if (first) { calcErr = ERR_DOMAIN; return; }
+        {
+            double a = bestX - (hi - lo) / 100, b = bestX + (hi - lo) / 100;
+            double gr = 0.6180339887498949, c1, c2, y1, y2;
+            int e1 = 0, e2 = 0;
+            if (a < lo) a = lo;
+            if (b > hi) b = hi;
+            for (i = 0; i < 60; i++) {
+                c1 = b - gr * (b - a);
+                c2 = a + gr * (b - a);
+                y1 = FuncAt(expr, c1, &e1);
+                y2 = FuncAt(expr, c2, &e2);
+                if (e1 || e2) break;
+                if (id == F_FMIN ? y1 < y2 : y1 > y2) b = c2;
+                else a = c1;
+            }
+            ValScalar(out, (a + b) / 2, 0);
+        }
+        return;
+    }
+    calcErr = ERR_SYNTAX;
+}
+
+/* Name in einem Ausdruck: Liste, Y-Funktion, Konstante,
+ * Variable oder Funktionsaufruf. Eigene Funktion, damit
+ * ParseAtom einen kleinen Stapelrahmen behaelt (UI-Thread). */
+static void
+ParseNameAtom(Val *out)
+{
+    char name[16];
+    int i, savePos;
+    savePos = pPos;
+    ReadIdent(name, 16);
+    /* Listen L1..L6, auch Element L1(3) */
+    if (name[0] == 'L' && name[1] >= '1' && name[1] <= '6'
+        && name[2] == 0) {
+        int li = name[1] - '1';
+        if (Peek() == '(') {
+            Val args[1];
+            int na = ParseArgs(args, 1), idx;
+            if (na != 1) { calcErr = ERR_SYNTAX; pDepth--; return; }
+            idx = (int) ValReal(&args[0]) - 1;
+            if (idx < 0 || idx >= tiListLen[li]) {
+                calcErr = ERR_DIM; pDepth--; return;
+            }
+            ValScalar(out, tiList[li][idx], 0);
+        } else {
+            out->kind = 1;
+            out->n = tiListLen[li] > VALMAX ? VALMAX : tiListLen[li];
+            for (i = 0; i < out->n; i++) out->v[i] = tiList[li][i];
+            if (tiListLen[li] > VALMAX) calcErr = ERR_DIM;
+        }
+        pDepth--;
+        return;
+    }
+    /* Y1..Y9/Y0 als Funktionsaufruf Y1(2) oder Wert bei X */
+    if (name[0] == 'Y' && name[1] >= '0' && name[1] <= '9'
+        && name[2] == 0) {
+        int yi = name[1] == '0' ? 9 : name[1] - '1';
+        double x = pHasX ? pXVal : tiVar['X' - 'A'].re;
+        if (Peek() == '(') {
+            Val args[1];
+            int na = ParseArgs(args, 1);
+            if (na != 1) { calcErr = ERR_SYNTAX; pDepth--; return; }
+            x = ValReal(&args[0]);
+        }
+        {
+            int err = 0;
+            double y = EvalYAt(yi, x);
+            (void) err;
+            if (calcErr) { pDepth--; return; }
+            ValScalar(out, y, 0);
+        }
+        pDepth--;
+        return;
+    }
+    if (seq_(name, "pi")) {
+        ValScalar(out, TI_PI, 0); pDepth--; return;
+    }
+    if (seq_(name, "theta")) {
+        ValCx(out, tiVar[26]);
+        pDepth--; return;
+    }
+    if (seq_(name, "Ans")) {
+        ValCx(out, tiAns); pDepth--; return;
+    }
+    if (seq_(name, "u") || seq_(name, "v") || seq_(name, "w")) {
+        ValCx(out, tiVar[name[0] - 'a' + ('U' - 'A')]);
+        pDepth--; return;
+    }
+    if (seq_(name, "i")) {
+        ValScalar(out, 0, 1); pDepth--; return;
+    }
+    if (seq_(name, "e")) {
+        ValScalar(out, TI_E, 0); pDepth--; return;
+    }
+    /* Statistik-/Regressions-Ergebnisvariablen (VARS) */
+    if (seq_(name, "meanX")) { ValScalar(out, tiStatMean, 0); pDepth--; return; }
+    if (seq_(name, "Sx")) { ValScalar(out, tiStatSx, 0); pDepth--; return; }
+    if (seq_(name, "sigmaX")) { ValScalar(out, tiStatSigma, 0); pDepth--; return; }
+    if (seq_(name, "nStat")) { ValScalar(out, tiStatN, 0); pDepth--; return; }
+    if (seq_(name, "regA")) { ValScalar(out, tiRegA, 0); pDepth--; return; }
+    if (seq_(name, "regB")) { ValScalar(out, tiRegB, 0); pDepth--; return; }
+    if (seq_(name, "regC")) { ValScalar(out, tiRegC, 0); pDepth--; return; }
+    if (seq_(name, "regR")) { ValScalar(out, tiRegR, 0); pDepth--; return; }
+    /* Fenster-Variablen */
+    if (seq_(name, "Xmin")) { ValScalar(out, tiXmin, 0); pDepth--; return; }
+    if (seq_(name, "Xmax")) { ValScalar(out, tiXmax, 0); pDepth--; return; }
+    if (seq_(name, "Ymin")) { ValScalar(out, tiYmin, 0); pDepth--; return; }
+    if (seq_(name, "Ymax")) { ValScalar(out, tiYmax, 0); pDepth--; return; }
+    /* Funktion? */
+    for (i = 0; funcTab[i].name; i++) {
+        if (seq_(name, funcTab[i].name)) {
+            int id = funcTab[i].id;
+            if (id == F_SEQ || id == F_NDERIV || id == F_FNINT
+                || id == F_FMIN || id == F_FMAX || id == F_SOLVE) {
+                ParseSpecial(id, out);
+            } else if (id == F_DET) {
+                /* det([A]) - Matrix steht in der Klammer */
+                int mi;
+                if (Peek() != '(') { calcErr = ERR_SYNTAX; pDepth--; return; }
+                pPos++;
+                SkipSpace();
+                if (pS[pPos] != '[') { calcErr = ERR_SYNTAX; pDepth--; return; }
+                pPos++;
+                SkipSpace();
+                mi = pS[pPos] - 'A';
+                if (mi < 0 || mi >= NMAT) { calcErr = ERR_SYNTAX; pDepth--; return; }
+                pPos++;
+                if (Peek() == ']') pPos++;
+                if (Peek() == ')') pPos++;
+                ValScalar(out, MatDet(mi), 0);
+            } else if (Peek() == '(') {
+                Val args[4];
+                int na = ParseArgs(args, 4);
+                if (!calcErr) ApplyFunc(id, args, na, out);
+            } else if (id == F_RAND) {
+                ValScalar(out, drand(), 0);
+            } else {
+                calcErr = ERR_SYNTAX;
+            }
+            pDepth--;
+            return;
+        }
+    }
+    /* Einzelner Buchstabe: Variable A..Z. X nimmt beim
+     * Zeichnen den laufenden Wert. */
+    if (slen(name) == 1 && name[0] >= 'A' && name[0] <= 'Z') {
+        if (name[0] == 'X' && pHasX)
+            ValScalar(out, pXVal, 0);
+        else
+            ValCx(out, tiVar[name[0] - 'A']);
+        pDepth--;
+        return;
+    }
+    /* Mehrbuchstaben ohne Funktion: implizites Produkt der
+     * Einzelbuchstaben, z. B. AB = A*B, XYZ. Zurueckspulen
+     * und nur den ersten Buchstaben nehmen; der Rest wird
+     * als implizite Multiplikation weitergeparst. */
+    if (name[0] >= 'A' && name[0] <= 'Z') {
+        pPos = savePos + 1;
+        if (name[0] == 'X' && pHasX)
+            ValScalar(out, pXVal, 0);
+        else
+            ValCx(out, tiVar[name[0] - 'A']);
+        pDepth--;
+        return;
+    }
+    calcErr = ERR_SYNTAX;
+    pDepth--;
+    return;
+
+}
+
+/* Atom: Zahl, Variable, Funktion, Klammer, Liste, Matrix-Element. */
+static void
+ParseAtom(Val *out)
+{
+    int c;
+    ValScalar(out, 0, 0);
+    if (calcErr) return;
+    if (++pDepth > TI_MAX_DEPTH) { calcErr = ERR_MEMORY; pDepth--; return; }
+    c = Peek();
+    if (c == '(') {
+        pPos++;
+        ParseCompare(out);
+        if (Peek() == ')') pPos++;
+        else if (!calcErr) calcErr = ERR_SYNTAX;
+        pDepth--;
+        return;
+    }
+    if (c == '{') {
+        /* Listenliteral {1,2,3} */
+        int n = 0;
+        pPos++;
+        out->kind = 1; out->n = 0;
+        if (Peek() == '}') { pPos++; pDepth--; return; }
+        for (;;) {
+            Val el;
+            ParseExpr(&el);
+            if (calcErr) { pDepth--; return; }
+            if (n >= VALMAX) { calcErr = ERR_DIM; pDepth--; return; }
+            out->v[n++] = ValReal(&el);
+            if (Peek() == ',') { pPos++; continue; }
+            if (Peek() == '}') { pPos++; break; }
+            calcErr = ERR_SYNTAX;
+            pDepth--;
+            return;
+        }
+        out->n = n;
+        pDepth--;
+        return;
+    }
+    if (c == '[') {
+        /* Matrix [A] .. [E], optional Element [A](r,c) oder
+         * det wird als Funktion behandelt; hier nur Element und
+         * sonst Fehler, damit Matrizen nicht still Skalare werden.
+         * Ganze Matrix-Ausdruecke faengt EvalStatement vorher ab. */
+        int mi;
+        pPos++;
+        SkipSpace();
+        c = pS[pPos];
+        if (c < 'A' || c >= 'A' + NMAT) {
+            calcErr = ERR_SYNTAX; pDepth--; return;
+        }
+        mi = c - 'A';
+        pPos++;
+        if (Peek() == ']') pPos++;
+        else { calcErr = ERR_SYNTAX; pDepth--; return; }
+        if (Peek() == '(') {
+            Val args[2];
+            int na = ParseArgs(args, 2), r, col;
+            if (na != 2) { calcErr = ERR_SYNTAX; pDepth--; return; }
+            r = (int) ValReal(&args[0]) - 1;
+            col = (int) ValReal(&args[1]) - 1;
+            if (r < 0 || r >= tiMatR[mi] || col < 0 || col >= tiMatC[mi]) {
+                calcErr = ERR_DIM; pDepth--; return;
+            }
+            ValScalar(out, tiMat[mi][r][col], 0);
+            pDepth--;
+            return;
+        }
+        /* Ganze Matrix als Skalar geht nicht. */
+        calcErr = ERR_DATA;
+        pDepth--;
+        return;
+    }
+    if ((c >= '0' && c <= '9') || c == '.') {
+        /* Zahl, auch mit EE-Schreibweise (1.5E3, 1.5EE3).
+         * Ganzzahlig einlesen (1.7): Die Ziffern sammeln
+         * sich in einer 32-Bit-Ganzzahl, das double-
+         * Bitmuester baut TiDoubleFromU32, und die
+         * Zehnerpotenz wird mit reinem Mal/Geteilt durch
+         * die Konstante 10 angewendet. Bis 1.6 stand hier
+         * v = v*10 + Ziffer mit Laufzeit-Umwandlung
+         * int->double - genau der Schritt, der auf
+         * Johannes' System aus "1" eine 0 machte, waehrend
+         * der FP-Test mit Konstanten 2 lieferte. Mehr als
+         * 10 gueltige Ziffern braucht die Anzeige nicht;
+         * weitere Vorkomma-Ziffern zaehlen als Zehner-
+         * potenz, weitere Nachkomma-Ziffern fallen weg. */
+        unsigned long mant = 0;
+        int any = 0, fracDigits = 0, extraExp = 0, scale;
+        double v;
+        while (pS[pPos] >= '0' && pS[pPos] <= '9') {
+            int d = pS[pPos] - '0';
+            if (mant < 429496729UL
+                || (mant == 429496729UL && d <= 5))
+                mant = mant * 10UL + (unsigned long) d;
+            else
+                extraExp++;
+            pPos++; any = 1;
+        }
+        if (pS[pPos] == '.') {
+            pPos++;
+            while (pS[pPos] >= '0' && pS[pPos] <= '9') {
+                int d = pS[pPos] - '0';
+                if (mant < 429496729UL
+                    || (mant == 429496729UL && d <= 5)) {
+                    mant = mant * 10UL + (unsigned long) d;
+                    fracDigits++;
+                }
+                pPos++; any = 1;
+            }
+        }
+        if (!any) { calcErr = ERR_SYNTAX; pDepth--; return; }
+        scale = extraExp - fracDigits;
+        /* EE bzw. E mit Vorzeichen, aber nur wenn Ziffern folgen
+         * (sonst ist E die Variable). */
+        if (pS[pPos] == 'E') {
+            int save = pPos, neg = 0, expv = 0, digits = 0;
+            pPos++;
+            if (pS[pPos] == 'E') pPos++;
+            if (pS[pPos] == '-') { neg = 1; pPos++; }
+            else if (pS[pPos] == '+') pPos++;
+            while (pS[pPos] >= '0' && pS[pPos] <= '9') {
+                if (expv < 10000)
+                    expv = expv * 10 + (pS[pPos] - '0');
+                pPos++; digits++;
+            }
+            if (digits) scale += neg ? -expv : expv;
+            else pPos = save;
+        }
+        v = TiDoubleFromU32(mant);
+        /* Zehnerpotenz schrittweise, begrenzt: Ueberlauf
+         * meldet danach doverflow als ERR:OVERFLOW, statt
+         * endlos zu multiplizieren. */
+        if (scale > 400) scale = 400;
+        if (scale < -400) scale = -400;
+        while (scale > 0) { v *= 10; scale--; }
+        while (scale < 0) { v /= 10; scale++; }
+        ValScalar(out, v, 0);
+        pDepth--;
+        return;
+    }
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+        ParseNameAtom(out);
+        return;
+    }
+    calcErr = ERR_SYNTAX;
+    pDepth--;
+}
+
+/* Postfix: ! % ^-1 ^2 ^3 und Gradzeichen als "deg"-Suffix
+ * wird in ParsePower behandelt. */
+static void
+ParsePostfix(Val *out)
+{
+    ParseAtom(out);
+    for (;;) {
+        int c;
+        if (calcErr) return;
+        c = Peek();
+        if (c == '!') {
+            pPos++;
+            if (out->kind == 1) {
+                int i;
+                for (i = 0; i < out->n; i++) out->v[i] = dfact(out->v[i]);
+            } else if (dabs(out->c.im) < 1e-15) {
+                out->c.re = dfact(out->c.re);
+            } else {
+                Cx one; one.re = 1; one.im = 0;
+                /* Gamma fuer komplexe Argumente ehrlich ablehnen */
+                calcErr = ERR_DOMAIN;
+                (void) one;
+            }
+        } else if (c == '%') {
+            pPos++;
+            if (out->kind == 1) {
+                int i;
+                for (i = 0; i < out->n; i++) out->v[i] /= 100;
+            } else {
+                out->c.re /= 100; out->c.im /= 100;
+            }
+        } else return;
+    }
+}
+
+/* Potenz, rechtsassoziativ. Negation bindet schwaecher als
+ * Potenz: -2^2 = -4 wie beim Vorbild. */
+static void
+ParsePower(Val *out)
+{
+    ParsePostfix(out);
+    if (calcErr) return;
+    if (Peek() == '^') {
+        Val ex;
+        pPos++;
+        /* ^-1, ^2, ^3 und ^T (Transponierte) sind Tastenformen,
+         * sie kommen als normale Potenz an. */
+        if (Peek() == '-') {
+            /* Koennte ^-1 sein; als Negation des Exponenten lesen. */
+            pPos++;
+            ParsePower(&ex);
+            if (ex.kind == 0) { ex.c.re = -ex.c.re; ex.c.im = -ex.c.im; }
+            else { calcErr = ERR_DATA; return; }
+        } else {
+            ParsePower(&ex);
+        }
+        if (calcErr) return;
+        if (out->kind == 1 && ex.kind == 0) {
+            int i;
+            for (i = 0; i < out->n; i++)
+                out->v[i] = dpow(out->v[i], ValReal(&ex));
+        } else if (out->kind == 0 && ex.kind == 0) {
+            out->c = CxPow(out->c, ex.c);
+        } else calcErr = ERR_DATA;
+    }
+}
+
+/* Faktor mit optionaler Negation. */
+static void
+ParseFactor(Val *out)
+{
+    int neg = 0;
+    if (Peek() == '-') {
+        /* Negation (-) oder Minus am Anfang. */
+        pPos++;
+        neg = 1;
+    } else if (Peek() == '+') {
+        pPos++;
+    }
+    ParsePower(out);
+    if (neg && !calcErr) {
+        if (out->kind == 1) {
+            int i;
+            for (i = 0; i < out->n; i++) out->v[i] = -out->v[i];
+        } else {
+            out->c.re = -out->c.re;
+            out->c.im = -out->c.im;
+        }
+    }
+}
+
+/* Zwei Werte verknuepfen, Listen elementweise. */
+static void
+Combine(Val *a, Val *b, int op)
+{
+    int i;
+    if (a->kind == 1 || b->kind == 1) {
+        int n;
+        if (a->kind == 1 && b->kind == 1) {
+            if (a->n != b->n) { calcErr = ERR_DIM; return; }
+            n = a->n;
+            for (i = 0; i < n; i++) {
+                double x = a->v[i], y = b->v[i];
+                a->v[i] = op == '+' ? x + y : op == '-' ? x - y
+                        : op == '*' ? x * y
+                        : (y == 0 ? (calcErr = ERR_DIVZERO, 0) : x / y);
+                if (calcErr) return;
+            }
+        } else if (a->kind == 1) {
+            double y = ValReal(b);
+            for (i = 0; i < a->n; i++) {
+                double x = a->v[i];
+                a->v[i] = op == '+' ? x + y : op == '-' ? x - y
+                        : op == '*' ? x * y
+                        : (y == 0 ? (calcErr = ERR_DIVZERO, 0) : x / y);
+                if (calcErr) return;
+            }
+        } else {
+            double x = ValReal(a);
+            a->kind = 1;
+            a->n = b->n;
+            for (i = 0; i < b->n; i++) {
+                double y = b->v[i];
+                a->v[i] = op == '+' ? x + y : op == '-' ? x - y
+                        : op == '*' ? x * y
+                        : (y == 0 ? (calcErr = ERR_DIVZERO, 0) : x / y);
+                if (calcErr) return;
+            }
+        }
+        return;
+    }
+    if (op == '+') a->c = CxAdd(a->c, b->c);
+    else if (op == '-') a->c = CxSub(a->c, b->c);
+    else if (op == '*') a->c = CxMul(a->c, b->c);
+    else a->c = CxDiv(a->c, b->c);
+}
+
+/* Produkt mit impliziter Multiplikation: 2pi, 3(4+1), 2X,
+ * (1+2)(3+4), 5sin(30). nPr/nCr als Infix-Operatoren. */
+static void
+ParseProduct(Val *out)
+{
+    ParseFactor(out);
+    for (;;) {
+        int c;
+        Val rhs;
+        if (calcErr) return;
+        c = Peek();
+        if (c == '*' || c == '/') {
+            pPos++;
+            ParseFactor(&rhs);
+            if (calcErr) return;
+            Combine(out, &rhs, c);
+        } else if (c == 'n' && pS[pPos + 1] == 'P' && pS[pPos + 2] == 'r') {
+            pPos += 3;
+            ParseFactor(&rhs);
+            ValScalar(out, dnpr(ValReal(out), ValReal(&rhs)), 0);
+        } else if (c == 'n' && pS[pPos + 1] == 'C' && pS[pPos + 2] == 'r') {
+            pPos += 3;
+            ParseFactor(&rhs);
+            ValScalar(out, dncr(ValReal(out), ValReal(&rhs)), 0);
+        } else if ((c >= '0' && c <= '9') || c == '(' || c == '{'
+                   || c == '[' || (c >= 'A' && c <= 'Z')
+                   || (c >= 'a' && c <= 'z')) {
+            /* Implizit: naechster Faktor ohne Operator. Aber
+             * and/or/xor und Vergleichs-Worte nicht schlucken. */
+            if ((pS[pPos] == 'a' && pS[pPos + 1] == 'n' && pS[pPos + 2] == 'd')
+                || (pS[pPos] == 'o' && pS[pPos + 1] == 'r')
+                || (pS[pPos] == 'x' && pS[pPos + 1] == 'o' && pS[pPos + 2] == 'r'))
+                return;
+            ParseFactor(&rhs);
+            if (calcErr) return;
+            Combine(out, &rhs, '*');
+        } else return;
+    }
+}
+
+static void
+ParseSum(Val *out)
+{
+    ParseProduct(out);
+    for (;;) {
+        int c;
+        Val rhs;
+        if (calcErr) return;
+        c = Peek();
+        if (c == '+' || c == '-') {
+            pPos++;
+            ParseProduct(&rhs);
+            if (calcErr) return;
+            Combine(out, &rhs, c);
+        } else return;
+    }
+}
+
+/* Vergleich und Logik (TEST-Menue): = != < > <= >=, and/or/xor,
+ * not(...). Ergebnis 1 oder 0 wie beim Vorbild. */
+static void
+ParseCompare(Val *out)
+{
+    ParseSum(out);
+    for (;;) {
+        Val rhs;
+        int op = 0;   /* 1 = 2 != 3 < 4 > 5 <= 6 >= 7 and 8 or 9 xor */
+        if (calcErr) return;
+        SkipSpace();
+        if (pS[pPos] == '=' && pS[pPos + 1] != '>') { op = 1; pPos++; }
+        else if (pS[pPos] == '!' && pS[pPos + 1] == '=') { op = 2; pPos += 2; }
+        else if (pS[pPos] == '<' && pS[pPos + 1] == '=') { op = 5; pPos += 2; }
+        else if (pS[pPos] == '>' && pS[pPos + 1] == '=') { op = 6; pPos += 2; }
+        else if (pS[pPos] == '<') { op = 3; pPos++; }
+        else if (pS[pPos] == '>') { op = 4; pPos++; }
+        else if (pS[pPos] == 'a' && pS[pPos + 1] == 'n' && pS[pPos + 2] == 'd'
+                 && !(pS[pPos + 3] >= 'a' && pS[pPos + 3] <= 'z')) {
+            op = 7; pPos += 3;
+        } else if (pS[pPos] == 'o' && pS[pPos + 1] == 'r'
+                 && !(pS[pPos + 2] >= 'a' && pS[pPos + 2] <= 'z')) {
+            op = 8; pPos += 2;
+        } else if (pS[pPos] == 'x' && pS[pPos + 1] == 'o' && pS[pPos + 2] == 'r'
+                 && !(pS[pPos + 3] >= 'a' && pS[pPos + 3] <= 'z')) {
+            op = 9; pPos += 3;
+        } else return;
+        ParseSum(&rhs);
+        if (calcErr) return;
+        {
+            double a = ValReal(out), b = ValReal(&rhs);
+            int r = 0;
+            switch (op) {
+            case 1: r = dabs(a - b) < 1e-12; break;
+            case 2: r = dabs(a - b) >= 1e-12; break;
+            case 3: r = a < b; break;
+            case 4: r = a > b; break;
+            case 5: r = a <= b; break;
+            case 6: r = a >= b; break;
+            case 7: r = (a != 0) && (b != 0); break;
+            case 8: r = (a != 0) || (b != 0); break;
+            case 9: r = ((a != 0) != (b != 0)); break;
+            }
+            ValScalar(out, r, 0);
+        }
+    }
+}
+
+static void
+ParseExpr(Val *out)
+{
+    /* not(...) als Vorsatz */
+    SkipSpace();
+    if (pS[pPos] == 'n' && pS[pPos + 1] == 'o' && pS[pPos + 2] == 't'
+        && pS[pPos + 3] == '(') {
+        pPos += 3;
+        ParseAtom(out);   /* liest die Klammer */
+        if (!calcErr) ValScalar(out, ValReal(out) == 0, 0);
+        return;
+    }
+    ParseCompare(out);
+}
+
+/* Ausdruck auswerten. Liefert 0 bei Erfolg, sonst Fehlercode.
+ * xVal/hasX: laufendes X fuer Graphen und Tabellen.
+ * Verschachtelte Auswertungen (Y1 ruft Y2, seq ruft den
+ * Ausdruck) zaehlen mit: pDepth wird nicht auf 0 gesetzt,
+ * sondern vom Aufrufer uebernommen, und pEvalDepth begrenzt
+ * die Kette. So endet jeder Selbstbezug mit ERR:MEMORY
+ * statt mit einem Stapelueberlauf (KR-07 in 1.1). */
+static int
+EvalExpr(const char *expr, double xVal, int hasX, Val *out)
+{
+    const char *saveS = pS;
+    int savePos = pPos, saveHas = pHasX, saveDepth = pDepth;
+    double saveX = pXVal;
+    int e, i;
+    ValScalar(out, 0, 0);
+    if (!expr || pEvalDepth >= TI_MAX_EVAL) {
+        calcErr = ERR_MEMORY;
+        return ERR_MEMORY;
+    }
+    pEvalDepth++;
+    calcErr = ERR_NONE;
+    pS = expr; pPos = 0; pXVal = xVal; pHasX = hasX;
+    pDepth = saveDepth;
+    if (Peek() == 0) {
+        calcErr = ERR_SYNTAX;
+    } else {
+        ParseExpr(out);
+        if (!calcErr && Peek() != 0) calcErr = ERR_SYNTAX;
+    }
+    /* Echte Ueberlaeufe sind ein Fehler, kein Wert: Sie
+     * wuerden Anzeige und Graphen sprengen. Geprueft wird
+     * die TI-Grenze 9.999999999E99 ohne grosse Konstante
+     * (doverflow, 1.3) - 1690 und alles Normale kommt hier
+     * immer durch, egal welcher Modus/INI-Zustand gilt.
+     * Eine kaputte Wert-Art ist ein Datentyp-Fehler und
+     * wird nicht als Ueberlauf verkleidet. */
+    if (!calcErr) {
+        if (out->kind == 1) {
+            if (out->n < 0 || out->n > VALMAX) calcErr = ERR_DIM;
+            else for (i = 0; i < out->n; i++)
+                if (doverflow(out->v[i])) calcErr = ERR_OVERFLOW;
+        } else if (out->kind == 0) {
+            if (doverflow(out->c.re) || doverflow(out->c.im))
+                calcErr = ERR_OVERFLOW;
+        } else {
+            calcErr = ERR_DATA;
+        }
+    }
+    e = calcErr;
+    pS = saveS; pPos = savePos; pHasX = saveHas;
+    pXVal = saveX; pDepth = saveDepth;
+    pEvalDepth--;
+    calcErr = e;
+    return e;
+}
+
+/* Y-Funktion an der Stelle x; Fehler in calcErr.
+ * Eine Funktion, die sich selbst (direkt oder ueber andere
+ * Y-Funktionen) aufruft, meldet ERR:UNDEFINED statt endlos
+ * zu rekursieren. */
+static double
+EvalYAt(int yi, double x)
+{
+    Val v;
+    int e;
+    if (yi < 0 || yi >= NYFUNC || tiY[yi][0] == 0) {
+        calcErr = ERR_UNDEF;
+        return 0;
+    }
+    if (pYActive[yi]) {
+        calcErr = ERR_UNDEF;
+        return 0;
+    }
+    pYActive[yi] = 1;
+    e = EvalExpr(tiY[yi], x, 1, &v);
+    pYActive[yi] = 0;
+    if (e) { calcErr = e; return 0; }
+    if (v.kind != 0 || dabs(v.c.im) > 1e-12 || !dfinite(v.c.re)) {
+        calcErr = ERR_DOMAIN;
+        return 0;
+    }
+    calcErr = ERR_NONE;
+    return v.c.re;
+}
+
+/* Syntax einer Y-Funktion pruefen, ohne sie zu zeichnen:
+ * an drei Stellen des Fensters auswerten. Nur echte
+ * Formfehler (ERR:SYNTAX, Selbstbezug, zu tiefe Schachtel)
+ * zaehlen; Definitionsluecken wie 1/X bei X=0 oder
+ * sqrt(X) fuer X<0 sind gueltige Funktionen und duerfen
+ * GRAPH nicht blockieren. Rueckgabe 0 = in Ordnung, sonst
+ * der Fehlercode. So wird aus sin(2 / cos(8 im Y=-Editor
+ * eine sichtbare ERR:SYNTAX-Meldung mit Ruecksprung in den
+ * Editor statt eines Absturzes oder einer leeren Achse. */
+static int
+ValidateYFunc(int yi)
+{
+    double xs[3];
+    int i, formErr = 0;
+    if (yi < 0 || yi >= NYFUNC || !tiYOn[yi] || tiY[yi][0] == 0)
+        return 0;
+    xs[0] = tiXmin;
+    xs[1] = (tiXmin + tiXmax) / 2;
+    xs[2] = tiXmax;
+    for (i = 0; i < 3; i++) {
+        calcErr = ERR_NONE;
+        (void) EvalYAt(yi, xs[i]);
+        if (calcErr == ERR_SYNTAX || calcErr == ERR_UNDEF
+            || calcErr == ERR_MEMORY || calcErr == ERR_DATA)
+            formErr = calcErr;
+        else if (!calcErr)
+            formErr = 0;
+        if (!formErr && !calcErr) break;
+    }
+    calcErr = ERR_NONE;
+    return formErr;
+}
+
+/* Erste aktive Y-Funktion mit Formfehler, -1 wenn keine.
+ * Der Fehlercode steht in *err (wenn err nicht 0 ist). */
+static int
+FirstBadYFunc(int *err)
+{
+    int yi, e;
+    for (yi = 0; yi < NYFUNC; yi++) {
+        e = ValidateYFunc(yi);
+        if (e) {
+            if (err) *err = e;
+            return yi;
+        }
+    }
+    if (err) *err = ERR_NONE;
+    return -1;
+}
+
+/* Beliebiger Ausdruck als Funktion von X. */
+static double
+FuncAt(const char *expr, double x, int *err)
+{
+    Val v;
+    int e = EvalExpr(expr, x, 1, &v);
+    if (e || v.kind != 0) {
+        *err = e ? e : ERR_DATA;
+        return 0;
+    }
+    *err = ERR_NONE;
+    return v.c.re;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode2")
+#endif
+/* ---------------- Matrizen ---------------- */
+
+/* Determinante per Gauss-Elimination mit Zeilenvertauschung. */
+static double
+MatDet(int mi)
+{
+    double a[MATMAX][MATMAX], det = 1;
+    int n, i, j, k;
+    if (mi < 0 || mi >= NMAT) { calcErr = ERR_DIM; return 0; }
+    n = tiMatR[mi];
+    if (n < 1 || n > MATMAX || tiMatC[mi] < 1 || tiMatC[mi] > MATMAX) {
+        calcErr = ERR_DIM; return 0;
+    }
+    if (tiMatR[mi] != tiMatC[mi]) { calcErr = ERR_DIM; return 0; }
+    for (i = 0; i < n; i++)
+        for (j = 0; j < n; j++) a[i][j] = tiMat[mi][i][j];
+    for (k = 0; k < n; k++) {
+        int piv = k;
+        for (i = k + 1; i < n; i++)
+            if (dabs(a[i][k]) > dabs(a[piv][k])) piv = i;
+        if (dabs(a[piv][k]) < 1e-14) return 0;
+        if (piv != k) {
+            for (j = 0; j < n; j++) {
+                double t = a[k][j]; a[k][j] = a[piv][j]; a[piv][j] = t;
+            }
+            det = -det;
+        }
+        det *= a[k][k];
+        for (i = k + 1; i < n; i++) {
+            double f = a[i][k] / a[k][k];
+            for (j = k; j < n; j++) a[i][j] -= f * a[k][j];
+        }
+    }
+    return det;
+}
+
+/* Inverse per Gauss-Jordan; 0 wenn singulaer. */
+static int
+MatInverse(int mi, double out[MATMAX][MATMAX])
+{
+    double a[MATMAX][2 * MATMAX];
+    int n, i, j, k;
+    if (mi < 0 || mi >= NMAT) { calcErr = ERR_DIM; return 0; }
+    n = tiMatR[mi];
+    if (n < 1 || n > MATMAX || tiMatC[mi] < 1 || tiMatC[mi] > MATMAX) {
+        calcErr = ERR_DIM; return 0;
+    }
+    if (tiMatR[mi] != tiMatC[mi]) { calcErr = ERR_DIM; return 0; }
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < n; j++) a[i][j] = tiMat[mi][i][j];
+        for (j = 0; j < n; j++) a[i][n + j] = i == j ? 1 : 0;
+    }
+    for (k = 0; k < n; k++) {
+        int piv = k;
+        double f;
+        for (i = k + 1; i < n; i++)
+            if (dabs(a[i][k]) > dabs(a[piv][k])) piv = i;
+        if (dabs(a[piv][k]) < 1e-14) { calcErr = ERR_DOMAIN; return 0; }
+        if (piv != k)
+            for (j = 0; j < 2 * n; j++) {
+                double t = a[k][j]; a[k][j] = a[piv][j]; a[piv][j] = t;
+            }
+        f = a[k][k];
+        for (j = 0; j < 2 * n; j++) a[k][j] /= f;
+        for (i = 0; i < n; i++) {
+            if (i == k) continue;
+            f = a[i][k];
+            if (f == 0) continue;
+            for (j = 0; j < 2 * n; j++) a[i][j] -= f * a[k][j];
+        }
+    }
+    for (i = 0; i < n; i++)
+        for (j = 0; j < n; j++) out[i][j] = a[i][n + j];
+    return 1;
+}
+
+/* Zeilenstufenform (ref) bzw. reduzierte Form (rref). */
+static void
+MatRref(int mi, int reduced, double out[MATMAX][MATMAX],
+        int *or_, int *oc)
+{
+    int r, c, i, j, row = 0, col;
+    if (mi < 0 || mi >= NMAT) { *or_ = *oc = 0; return; }
+    r = tiMatR[mi]; c = tiMatC[mi];
+    if (r < 1) r = 1;
+    if (r > MATMAX) r = MATMAX;
+    if (c < 1) c = 1;
+    if (c > MATMAX) c = MATMAX;
+    for (i = 0; i < r; i++)
+        for (j = 0; j < c; j++) out[i][j] = tiMat[mi][i][j];
+    *or_ = r; *oc = c;
+    for (col = 0; col < c && row < r; col++) {
+        int piv = -1;
+        double f;
+        for (i = row; i < r; i++)
+            if (dabs(out[i][col]) > 1e-12) { piv = i; break; }
+        if (piv < 0) continue;
+        if (piv != row)
+            for (j = 0; j < c; j++) {
+                double t = out[row][j];
+                out[row][j] = out[piv][j]; out[piv][j] = t;
+            }
+        f = out[row][col];
+        for (j = col; j < c; j++) out[row][j] /= f;
+        for (i = 0; i < r; i++) {
+            if (i == row) continue;
+            if (!reduced && i < row) continue;
+            f = out[i][col];
+            if (f == 0) continue;
+            for (j = col; j < c; j++) out[i][j] -= f * out[row][j];
+        }
+        row++;
+    }
+    /* Fast-Nullen sauber auf 0 ziehen. */
+    for (i = 0; i < r; i++)
+        for (j = 0; j < c; j++)
+            if (dabs(out[i][j]) < 1e-12) out[i][j] = 0;
+}
+
+/* Ergebnis-Matrix fuer die Anzeige (Home-Screen). */
+static double tiResMat[MATMAX][MATMAX];
+static int tiResMatR, tiResMatC;
+
+/* Matrix-Ausdruck der Form [A], [A]+[B], [A]-[B], [A]*[B],
+ * [A]^-1, [A]^T, 2*[A], [A]*2, rref([A]), ref([A]),
+ * transpose([A]). Liefert 1, wenn es einer war. */
+static int
+EvalMatrixExpr(const char *s)
+{
+    char buf[EXPRMAX];
+    int i, n = 0;
+    /* Leerzeichen entfernen */
+    for (i = 0; s[i] && n < EXPRMAX - 1; i++)
+        if (s[i] != ' ') buf[n++] = s[i];
+    buf[n] = 0;
+    /* Funktionen rref/ref/transpose */
+    {
+        static const char *fn[3] = { "rref([", "ref([", "transpose([" };
+        int k;
+        for (k = 0; k < 3; k++) {
+            int L = slen(fn[k]);
+            if (n > L && buf[L] >= 'A' && buf[L] < 'A' + NMAT) {
+                int ok = 1, j;
+                for (j = 0; j < L; j++)
+                    if (buf[j] != fn[k][j]) ok = 0;
+                if (ok) {
+                    int mi = buf[L] - 'A';
+                    if (k == 2) {
+                        int r, c;
+                        tiResMatR = tiMatC[mi];
+                        tiResMatC = tiMatR[mi];
+                        for (r = 0; r < tiMatR[mi]; r++)
+                            for (c = 0; c < tiMatC[mi]; c++)
+                                tiResMat[c][r] = tiMat[mi][r][c];
+                    } else {
+                        MatRref(mi, k == 0, tiResMat,
+                                &tiResMatR, &tiResMatC);
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+    if (buf[0] == '[' && buf[1] >= 'A' && buf[1] < 'A' + NMAT
+        && buf[2] == ']') {
+        int mi = buf[1] - 'A', r, c;
+        if (buf[3] == 0) {
+            tiResMatR = tiMatR[mi]; tiResMatC = tiMatC[mi];
+            for (r = 0; r < tiResMatR; r++)
+                for (c = 0; c < tiResMatC; c++)
+                    tiResMat[r][c] = tiMat[mi][r][c];
+            return 1;
+        }
+        if (buf[3] == '^' && buf[4] == '-' && buf[5] == '1'
+            && buf[6] == 0) {
+            if (!MatInverse(mi, tiResMat)) return -1;
+            tiResMatR = tiResMatC = tiMatR[mi];
+            return 1;
+        }
+        if (buf[3] == '^' && buf[4] == 'T' && buf[5] == 0) {
+            tiResMatR = tiMatC[mi]; tiResMatC = tiMatR[mi];
+            for (r = 0; r < tiMatR[mi]; r++)
+                for (c = 0; c < tiMatC[mi]; c++)
+                    tiResMat[c][r] = tiMat[mi][r][c];
+            return 1;
+        }
+        if ((buf[3] == '+' || buf[3] == '-' || buf[3] == '*')
+            && buf[4] == '[' && buf[5] >= 'A' && buf[5] < 'A' + NMAT
+            && buf[6] == ']' && buf[7] == 0) {
+            int mj = buf[5] - 'A', k;
+            if (buf[3] == '*') {
+                if (tiMatC[mi] != tiMatR[mj]) {
+                    calcErr = ERR_DIM; return -1;
+                }
+                tiResMatR = tiMatR[mi]; tiResMatC = tiMatC[mj];
+                for (r = 0; r < tiResMatR; r++)
+                    for (c = 0; c < tiResMatC; c++) {
+                        double ssum = 0;
+                        for (k = 0; k < tiMatC[mi]; k++)
+                            ssum += tiMat[mi][r][k] * tiMat[mj][k][c];
+                        tiResMat[r][c] = ssum;
+                    }
+            } else {
+                if (tiMatR[mi] != tiMatR[mj]
+                    || tiMatC[mi] != tiMatC[mj]) {
+                    calcErr = ERR_DIM; return -1;
+                }
+                tiResMatR = tiMatR[mi]; tiResMatC = tiMatC[mi];
+                for (r = 0; r < tiResMatR; r++)
+                    for (c = 0; c < tiResMatC; c++)
+                        tiResMat[r][c] = buf[3] == '+'
+                            ? tiMat[mi][r][c] + tiMat[mj][r][c]
+                            : tiMat[mi][r][c] - tiMat[mj][r][c];
+            }
+            return 1;
+        }
+        if (buf[3] == '*' && buf[4]) {
+            /* [A]*Zahl */
+            Val v;
+            if (EvalExpr(buf + 4, 0, 0, &v) == 0 && v.kind == 0) {
+                double f = v.c.re;
+                tiResMatR = tiMatR[mi]; tiResMatC = tiMatC[mi];
+                for (r = 0; r < tiResMatR; r++)
+                    for (c = 0; c < tiResMatC; c++)
+                        tiResMat[r][c] = tiMat[mi][r][c] * f;
+                return 1;
+            }
+            calcErr = ERR_NONE;
+        }
+    }
+    /* Zahl*[A] */
+    {
+        int pos = -1, mi, r, c;
+        for (i = 0; buf[i]; i++)
+            if (buf[i] == '*' && buf[i + 1] == '['
+                && buf[i + 2] >= 'A' && buf[i + 2] < 'A' + NMAT
+                && buf[i + 3] == ']' && buf[i + 4] == 0)
+                pos = i;
+        if (pos > 0) {
+            char num[32];
+            Val v;
+            mi = buf[pos + 2] - 'A';
+            for (i = 0; i < pos && i < 31; i++) num[i] = buf[i];
+            num[i] = 0;
+            if (EvalExpr(num, 0, 0, &v) == 0 && v.kind == 0) {
+                tiResMatR = tiMatR[mi]; tiResMatC = tiMatC[mi];
+                for (r = 0; r < tiResMatR; r++)
+                    for (c = 0; c < tiResMatC; c++)
+                        tiResMat[r][c] = tiMat[mi][r][c] * v.c.re;
+                return 1;
+            }
+            calcErr = ERR_NONE;
+        }
+    }
+    return 0;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode7")
+#endif
+/* ---------------- Statistik und Regression ---------------- */
+
+/* Kennzahlen einer Liste; 0 wenn leer. */
+static int
+ListStats(int idx, double *mean, double *sx, double *sigma,
+          double *n, double *sum, double *sumsq)
+{
+    int i, cnt;
+    double s = 0, sq = 0;
+    if (idx < 0 || idx >= NLIST) return 0;
+    cnt = tiListLen[idx];
+    if (cnt < 0) cnt = 0;
+    if (cnt > LISTMAX) cnt = LISTMAX;
+    if (cnt == 0) return 0;
+    for (i = 0; i < cnt; i++) {
+        s += tiList[idx][i];
+        sq += tiList[idx][i] * tiList[idx][i];
+    }
+    *n = cnt; *sum = s; *sumsq = sq;
+    *mean = s / cnt;
+    *sigma = dsqrt(dabs(sq / cnt - (*mean) * (*mean)));
+    *sx = cnt > 1
+        ? dsqrt(dabs((sq - cnt * (*mean) * (*mean)) / (cnt - 1)))
+        : 0;
+    return 1;
+}
+
+/* Quartile wie beim Vorbild (Median der Haelften). */
+static void
+ListQuartiles(int idx, double *q1, double *med, double *q3)
+{
+    double *dat = datBuf;
+    int i, j, n, half;
+    if (idx < 0 || idx >= NLIST) { *q1 = *med = *q3 = 0; return; }
+    n = tiListLen[idx];
+    if (n < 0) n = 0;
+    if (n > LISTMAX) n = LISTMAX;
+    if (n == 0) { *q1 = *med = *q3 = 0; return; }
+    for (i = 0; i < n; i++) dat[i] = tiList[idx][i];
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (dat[j] < dat[i]) {
+                double t = dat[i]; dat[i] = dat[j]; dat[j] = t;
+            }
+    *med = n & 1 ? dat[n / 2] : (dat[n / 2 - 1] + dat[n / 2]) / 2;
+    half = n / 2;
+    if (half == 0) { *q1 = *q3 = *med; return; }
+    *q1 = half & 1 ? dat[half / 2]
+                   : (dat[half / 2 - 1] + dat[half / 2]) / 2;
+    {
+        int start = n - half;
+        *q3 = half & 1 ? dat[start + half / 2]
+                       : (dat[start + half / 2 - 1]
+                          + dat[start + half / 2]) / 2;
+    }
+}
+
+/* Lineare Regression y = a*x + b auf Lx/Ly (Listenindizes).
+ * tiRegA=a, tiRegB=b, tiRegR=r. 0 bei zu wenig Daten. */
+static int
+LinReg(int lx, int ly)
+{
+    int i, n;
+    double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, den;
+    if (lx < 0 || lx >= NLIST || ly < 0 || ly >= NLIST) return 0;
+    n = tiListLen[lx];
+    if (n > LISTMAX) n = LISTMAX;
+    if (n < 2 || tiListLen[ly] < n) return 0;
+    for (i = 0; i < n; i++) {
+        double x = tiList[lx][i], y = tiList[ly][i];
+        sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    }
+    den = n * sxx - sx * sx;
+    if (dabs(den) < 1e-14) return 0;
+    tiRegA = (n * sxy - sx * sy) / den;
+    tiRegB = (sy - tiRegA * sx) / n;
+    {
+        double d2 = den * (n * syy - sy * sy);
+        tiRegR = d2 > 0 ? (n * sxy - sx * sy) / dsqrt(d2) : 0;
+    }
+    return 1;
+}
+
+/* Quadratische Regression y = a*x^2 + b*x + c (Normalgleichungen,
+ * 3x3 per Gauss). tiRegA/B/C, tiRegR = R^2. */
+static int
+QuadReg(int lx, int ly)
+{
+    double m[3][4], s[5], ty[3];
+    double sy = 0, syy = 0, ssres = 0, sstot;
+    int i, j, k, n;
+    if (lx < 0 || lx >= NLIST || ly < 0 || ly >= NLIST) return 0;
+    n = tiListLen[lx];
+    if (n > LISTMAX) n = LISTMAX;
+    if (n < 3 || tiListLen[ly] < n) return 0;
+    for (i = 0; i < 5; i++) s[i] = 0;
+    for (i = 0; i < 3; i++) ty[i] = 0;
+    for (i = 0; i < n; i++) {
+        double x = tiList[lx][i], y = tiList[ly][i], xp = 1;
+        for (j = 0; j < 5; j++) { s[j] += xp; xp *= x; }
+        ty[0] += y;
+        ty[1] += x * y;
+        ty[2] += x * x * y;
+        sy += y; syy += y * y;
+    }
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) m[i][j] = s[i + j];
+        m[i][3] = ty[i];
+    }
+    for (k = 0; k < 3; k++) {
+        int piv = k;
+        double f;
+        for (i = k + 1; i < 3; i++)
+            if (dabs(m[i][k]) > dabs(m[piv][k])) piv = i;
+        if (dabs(m[piv][k]) < 1e-14) return 0;
+        if (piv != k)
+            for (j = 0; j < 4; j++) {
+                double t = m[k][j]; m[k][j] = m[piv][j]; m[piv][j] = t;
+            }
+        for (i = k + 1; i < 3; i++) {
+            f = m[i][k] / m[k][k];
+            for (j = k; j < 4; j++) m[i][j] -= f * m[k][j];
+        }
+    }
+    {
+        double sol[3];
+        for (i = 2; i >= 0; i--) {
+            double acc = m[i][3];
+            for (j = i + 1; j < 3; j++) acc -= m[i][j] * sol[j];
+            sol[i] = acc / m[i][i];
+        }
+        tiRegC = sol[0]; tiRegB = sol[1]; tiRegA = sol[2];
+    }
+    for (i = 0; i < n; i++) {
+        double x = tiList[lx][i], y = tiList[ly][i];
+        double yh = tiRegA * x * x + tiRegB * x + tiRegC;
+        ssres += (y - yh) * (y - yh);
+    }
+    sstot = syy - sy * sy / n;
+    tiRegR = sstot > 0 ? 1 - ssres / sstot : 0;
+    return 1;
+}
+
+/* ExpReg y=a*b^x, PwrReg y=a*x^b, LnReg y=a+b*ln(x):
+ * ueber Linearisierung auf die lineare Regression zurueckgefuehrt,
+ * mit geretteten Listen. art: 0 Exp, 1 Pwr, 2 Ln. */
+static int
+TransReg(int lx, int ly, int art)
+{
+    static double saveX[LISTMAX], saveY[LISTMAX];
+    int i, n, ok;
+    if (lx < 0 || lx >= NLIST || ly < 0 || ly >= NLIST) return 0;
+    n = tiListLen[lx];
+    if (n > LISTMAX) n = LISTMAX;
+    if (n < 2 || tiListLen[ly] < n) return 0;
+    for (i = 0; i < n; i++) {
+        saveX[i] = tiList[lx][i];
+        saveY[i] = tiList[ly][i];
+    }
+    for (i = 0; i < n; i++) {
+        double x = saveX[i], y = saveY[i];
+        if (art == 0) {         /* ln y = ln a + x*ln b */
+            if (y <= 0) { ok = 0; goto restore; }
+            tiList[lx][i] = x;
+            tiList[ly][i] = dln(y);
+        } else if (art == 1) {  /* ln y = ln a + b*ln x */
+            if (x <= 0 || y <= 0) { ok = 0; goto restore; }
+            tiList[lx][i] = dln(x);
+            tiList[ly][i] = dln(y);
+        } else {                /* y = a + b*ln x */
+            if (x <= 0) { ok = 0; goto restore; }
+            tiList[lx][i] = dln(x);
+            tiList[ly][i] = y;
+        }
+    }
+    ok = LinReg(lx, ly);
+    if (ok) {
+        double a = tiRegA, b = tiRegB;
+        if (art == 0) { tiRegA = dexp(b); tiRegB = dexp(a); }
+        else if (art == 1) { tiRegA = dexp(b); tiRegB = a; }
+        else { tiRegA = b; tiRegB = a; }
+    }
+restore:
+    for (i = 0; i < n; i++) {
+        tiList[lx][i] = saveX[i];
+        tiList[ly][i] = saveY[i];
+    }
+    return ok;
+}
+
+/* ---------------- Graphen-Rechnung (CALC) ---------------- */
+
+/* Nullstelle von Y[yi] im Fenster, naechstgelegen zu guess.
+ * Abtasten + Bisektion; 0 wenn keine gefunden. */
+static int
+GraphZero(int yi, double guess, double *ox)
+{
+    double x0 = tiXmin, x1 = tiXmax, best = 0, bestDist = 1e300;
+    int i, found = 0;
+    for (i = 0; i < 200; i++) {
+        double xa = x0 + (x1 - x0) * i / 200;
+        double xb = x0 + (x1 - x0) * (i + 1) / 200;
+        double ya, yb;
+        calcErr = ERR_NONE;
+        ya = EvalYAt(yi, xa);
+        if (calcErr) continue;
+        yb = EvalYAt(yi, xb);
+        if (calcErr) continue;
+        if (ya == 0) {
+            if (dabs(xa - guess) < bestDist) {
+                bestDist = dabs(xa - guess); best = xa; found = 1;
+            }
+            continue;
+        }
+        if (ya * yb < 0) {
+            double lo = xa, hi = xb, flo = ya;
+            int k;
+            for (k = 0; k < 60; k++) {
+                double mid = (lo + hi) / 2, fm;
+                calcErr = ERR_NONE;
+                fm = EvalYAt(yi, mid);
+                if (calcErr) break;
+                if (flo * fm <= 0) hi = mid;
+                else { lo = mid; flo = fm; }
+            }
+            if (dabs((lo + hi) / 2 - guess) < bestDist) {
+                bestDist = dabs((lo + hi) / 2 - guess);
+                best = (lo + hi) / 2;
+                found = 1;
+            }
+        }
+    }
+    calcErr = ERR_NONE;
+    if (found) *ox = best;
+    return found;
+}
+
+/* Minimum/Maximum von Y[yi] im Fenster (Abtasten + goldener
+ * Schnitt um den besten Punkt). art: 0 Minimum, 1 Maximum. */
+static int
+GraphExtremum(int yi, int art, double *ox, double *oy)
+{
+    double x0 = tiXmin, x1 = tiXmax, bestX = 0, bestY = 0;
+    int i, found = 0;
+    for (i = 0; i <= 200; i++) {
+        double x = x0 + (x1 - x0) * i / 200, y;
+        calcErr = ERR_NONE;
+        y = EvalYAt(yi, x);
+        if (calcErr) continue;
+        if (!found || (art == 0 ? y < bestY : y > bestY)) {
+            bestY = y; bestX = x; found = 1;
+        }
+    }
+    calcErr = ERR_NONE;
+    if (!found) return 0;
+    {
+        double a = bestX - (x1 - x0) / 200, b = bestX + (x1 - x0) / 200;
+        double gr = 0.6180339887498949;
+        if (a < x0) a = x0;
+        if (b > x1) b = x1;
+        for (i = 0; i < 60; i++) {
+            double c1 = b - gr * (b - a), c2 = a + gr * (b - a);
+            double y1, y2;
+            calcErr = ERR_NONE;
+            y1 = EvalYAt(yi, c1);
+            if (calcErr) break;
+            y2 = EvalYAt(yi, c2);
+            if (calcErr) break;
+            if (art == 0 ? y1 < y2 : y1 > y2) b = c2;
+            else a = c1;
+        }
+        calcErr = ERR_NONE;
+        bestX = (a + b) / 2;
+        bestY = EvalYAt(yi, bestX);
+        calcErr = ERR_NONE;
+    }
+    *ox = bestX; *oy = bestY;
+    return 1;
+}
+
+/* Schnittpunkt zweier Funktionen nahe guess. */
+static int
+GraphIntersect(int y1i, int y2i, double guess, double *ox, double *oy)
+{
+    double x0 = tiXmin, x1 = tiXmax, best = 0, bestDist = 1e300;
+    int i, found = 0;
+    for (i = 0; i < 200; i++) {
+        double xa = x0 + (x1 - x0) * i / 200;
+        double xb = x0 + (x1 - x0) * (i + 1) / 200;
+        double da, db;
+        calcErr = ERR_NONE;
+        da = EvalYAt(y1i, xa) - EvalYAt(y2i, xa);
+        if (calcErr) continue;
+        db = EvalYAt(y1i, xb) - EvalYAt(y2i, xb);
+        if (calcErr) continue;
+        if (da == 0) {
+            if (dabs(xa - guess) < bestDist) {
+                bestDist = dabs(xa - guess);
+                best = xa;
+                found = 1;
+            }
+            continue;
+        }
+        if (da * db < 0) {
+            double lo = xa, hi = xb, flo = da;
+            int k;
+            for (k = 0; k < 60; k++) {
+                double mid = (lo + hi) / 2, fm;
+                calcErr = ERR_NONE;
+                fm = EvalYAt(y1i, mid) - EvalYAt(y2i, mid);
+                if (calcErr) break;
+                if (flo * fm <= 0) hi = mid;
+                else { lo = mid; flo = fm; }
+            }
+            if (dabs((lo + hi) / 2 - guess) < bestDist) {
+                bestDist = dabs((lo + hi) / 2 - guess);
+                best = (lo + hi) / 2;
+                found = 1;
+            }
+        }
+    }
+    calcErr = ERR_NONE;
+    if (!found) return 0;
+    *ox = best;
+    *oy = EvalYAt(y1i, best);
+    calcErr = ERR_NONE;
+    return 1;
+}
+
+/* Ableitung und Integral einer Y-Funktion. */
+static double
+GraphDeriv(int yi, double x)
+{
+    double h = 1e-5, y1, y2;
+    calcErr = ERR_NONE;
+    y1 = EvalYAt(yi, x + h);
+    if (calcErr) return 0;
+    y2 = EvalYAt(yi, x - h);
+    if (calcErr) return 0;
+    return (y1 - y2) / (2 * h);
+}
+
+static double
+GraphIntegral(int yi, double a, double b)
+{
+    int i, n = 400;
+    double h = (b - a) / n, s = 0;
+    for (i = 0; i <= n; i++) {
+        double y, w;
+        calcErr = ERR_NONE;
+        y = EvalYAt(yi, a + i * h);
+        if (calcErr) return 0;
+        w = (i == 0 || i == n) ? 1 : (i & 1 ? 4 : 2);
+        s += w * y;
+    }
+    return s * h / 3;
+}
+
+#ifdef __GEOS__
+#pragma code_seg("CalcCode8")
+#endif
+/* ---------------- Anweisung auswerten (Home) ----------------
+ * Arten: 0 Skalar, 1 Liste, 2 Matrix (tiResMat), -1 Fehler.
+ * Behandelt: Zuweisung mit -> an Variable/Liste/Matrix-Element,
+ * Listen-Zuweisung {..}->L1, Matrix-Zuweisung [A]->[B],
+ * Nachsaetze >Frac >Dec >Rect >Polar >DMS, sonst Ausdruck.
+ * Ergebnis-Text in out (max Zeichen), Ans wird gesetzt. */
+static int
+EvalStatement(const char *expr, char *out, int max)
+{
+    static char buf[EXPRMAX];
+    int i, arrow = -1, suffix = 0;  /* 1 Frac 2 Dec 3 Rect 4 Polar 5 DMS */
+    Val v;
+    CalcSanitize();
+    calcErr = ERR_NONE;
+    out[0] = 0;
+    scopy(buf, expr, EXPRMAX);
+    /* Nachsatz abtrennen */
+    {
+        static const char *suf[5] = { ">Frac", ">Dec", ">Rect",
+                                      ">Polar", ">DMS" };
+        int k, L = slen(buf);
+        for (k = 0; k < 5; k++) {
+            int sl = slen(suf[k]);
+            if (L > sl && seq_(buf + L - sl, suf[k])) {
+                buf[L - sl] = 0;
+                suffix = k + 1;
+                break;
+            }
+        }
+    }
+    /* Zuweisungspfeil suchen (nicht in Klammern) */
+    {
+        int depth = 0;
+        for (i = 0; buf[i]; i++) {
+            if (buf[i] == '(' || buf[i] == '{') depth++;
+            else if (buf[i] == ')' || buf[i] == '}') depth--;
+            else if (depth == 0 && buf[i] == '-' && buf[i + 1] == '>') {
+                arrow = i;
+                break;
+            }
+        }
+    }
+    if (arrow >= 0) {
+        static char lhs[EXPRMAX];
+        char rhs[32];
+        int j = 0;
+        for (i = 0; i < arrow && i < EXPRMAX - 1; i++) lhs[i] = buf[i];
+        lhs[i] = 0;
+        for (i = arrow + 2; buf[i] && j < 31; i++)
+            if (buf[i] != ' ') rhs[j++] = buf[i];
+        rhs[j] = 0;
+        /* Ziel: Liste L1..L6 */
+        if (rhs[0] == 'L' && rhs[1] >= '1' && rhs[1] <= '6'
+            && rhs[2] == 0) {
+            int li = rhs[1] - '1';
+            if (EvalExpr(lhs, 0, 0, &v)) return -1;
+            if (v.kind == 1) {
+                tiListLen[li] = v.n;
+                for (i = 0; i < v.n; i++) tiList[li][i] = v.v[i];
+            } else {
+                double rv = ValReal(&v);
+                if (calcErr) return -1;
+                tiListLen[li] = 1;
+                tiList[li][0] = rv;
+            }
+            sappend(out, "{", max);
+            for (i = 0; i < tiListLen[li]; i++) {
+                char t[40];
+                if (i) sappend(out, " ", max);
+                FmtNum(tiList[li][i], t);
+                sappend(out, t, max);
+            }
+            sappend(out, "}", max);
+            return 1;
+        }
+        /* Ziel: Matrix [A]..[E] (Quelle Matrix-Ausdruck) */
+        if (rhs[0] == '[' && rhs[1] >= 'A' && rhs[1] < 'A' + NMAT
+            && rhs[2] == ']' && rhs[3] == 0) {
+            int mi = rhs[1] - 'A', r, c, mr;
+            mr = EvalMatrixExpr(lhs);
+            if (mr < 0) return -1;
+            if (mr == 0) { calcErr = ERR_DATA; return -1; }
+            tiMatR[mi] = tiResMatR;
+            tiMatC[mi] = tiResMatC;
+            for (r = 0; r < tiResMatR; r++)
+                for (c = 0; c < tiResMatC; c++)
+                    tiMat[mi][r][c] = tiResMat[r][c];
+            return 2;
+        }
+        /* Ziel: einzelne Variable oder Theta */
+        if ((rhs[0] >= 'A' && rhs[0] <= 'Z' && rhs[1] == 0)
+            || seq_(rhs, "theta")) {
+            int vi = seq_(rhs, "theta") ? 26 : rhs[0] - 'A';
+            if (EvalExpr(lhs, 0, 0, &v)) return -1;
+            if (v.kind != 0) { calcErr = ERR_DATA; return -1; }
+            tiVar[vi] = v.c;
+            tiAns = v.c;
+            FmtCx(v.c, out);
+            return 0;
+        }
+        /* Ziel: Listen-Element L1(3) oder Matrix-Element [A](1,2) */
+        if (rhs[0] == 'L' && rhs[1] >= '1' && rhs[1] <= '6'
+            && rhs[2] == '(') {
+            int li = rhs[1] - '1', idx;
+            Val iv;
+            char num[16];
+            int k = 0;
+            for (i = 3; rhs[i] && rhs[i] != ')' && k < 15; i++)
+                num[k++] = rhs[i];
+            num[k] = 0;
+            if (EvalExpr(num, 0, 0, &iv)) return -1;
+            idx = (int) ValReal(&iv) - 1;
+            if (idx < 0 || idx >= LISTMAX) {
+                calcErr = ERR_DIM; return -1;
+            }
+            if (EvalExpr(lhs, 0, 0, &v)) return -1;
+            while (tiListLen[li] <= idx)
+                tiList[li][tiListLen[li]++] = 0;
+            tiList[li][idx] = ValReal(&v);
+            if (calcErr) return -1;
+            tiAns = v.c;
+            FmtCx(v.c, out);
+            return 0;
+        }
+        calcErr = ERR_SYNTAX;
+        return -1;
+    }
+    /* Matrix-Ausdruck? Auch dort gilt die TI-Ueberlauf-
+     * grenze (1.3), sonst kaeme ein riesiger Matrixwert
+     * an der Pruefung in EvalExpr vorbei. */
+    {
+        int mr = EvalMatrixExpr(buf);
+        if (mr < 0) return -1;
+        if (mr == 1) {
+            int r, c;
+            if (tiResMatR < 0 || tiResMatR > MATMAX
+                || tiResMatC < 0 || tiResMatC > MATMAX) {
+                calcErr = ERR_DIM; return -1;
+            }
+            for (r = 0; r < tiResMatR; r++)
+                for (c = 0; c < tiResMatC; c++)
+                    if (doverflow(tiResMat[r][c])) {
+                        calcErr = ERR_OVERFLOW; return -1;
+                    }
+            return 2;
+        }
+    }
+    if (EvalExpr(buf, 0, 0, &v)) return -1;
+    if (v.kind == 1) {
+        sappend(out, "{", max);
+        for (i = 0; i < v.n; i++) {
+            char t[40];
+            if (i) sappend(out, " ", max);
+            FmtNum(v.v[i], t);
+            sappend(out, t, max);
+        }
+        sappend(out, "}", max);
+        return 1;
+    }
+    tiAns = v.c;
+    if (suffix == 1 && dabs(v.c.im) < 1e-12) {
+        if (!FmtFrac(v.c.re, out)) FmtCx(v.c, out);
+    } else if (suffix == 3) {
+        int save = tiCplx;
+        tiCplx = 1;
+        FmtCx(v.c, out);
+        tiCplx = save;
+    } else if (suffix == 4) {
+        int save = tiCplx;
+        tiCplx = 2;
+        FmtCx(v.c, out);
+        tiCplx = save;
+    } else if (suffix == 5) {
+        FmtDMS(v.c.re, out);
+    } else {
+        FmtCx(v.c, out);
+    }
+    return 0;
+}
+
+/* ---------------- Finanzmathematik (TVM) ----------------
+ * N, I% (Jahreszins), PV, PMT, FV, P/Y=C/Y=1 vereinfacht,
+ * Zahlung am Periodenende. Loest je eine Groesse; which:
+ * 0 N, 1 I, 2 PV, 3 PMT, 4 FV. Werte in tiTvm[5]. */
+static double tiTvm[5];
+
+static double
+TvmFv(double n, double i, double pv, double pmt)
+{
+    double r = i / 100;
+    if (dabs(r) < 1e-14) return -(pv + pmt * n);
+    return -(pv * dpow(1 + r, n) + pmt * (dpow(1 + r, n) - 1) / r);
+}
+
+static int
+TvmSolve(int which)
+{
+    double n = tiTvm[0], i = tiTvm[1], pv = tiTvm[2];
+    double pmt = tiTvm[3], fv = tiTvm[4], r;
+    calcErr = ERR_NONE;
+    switch (which) {
+    case 4:
+        tiTvm[4] = TvmFv(n, i, pv, pmt);
+        return calcErr == ERR_NONE;
+    case 2:
+        r = i / 100;
+        if (dabs(r) < 1e-14) tiTvm[2] = -fv - pmt * n;
+        else tiTvm[2] = -(fv + pmt * (dpow(1 + r, n) - 1) / r)
+                        / dpow(1 + r, n);
+        return calcErr == ERR_NONE;
+    case 3:
+        r = i / 100;
+        if (n == 0) { calcErr = ERR_DOMAIN; return 0; }
+        if (dabs(r) < 1e-14) tiTvm[3] = -(fv + pv) / n;
+        else tiTvm[3] = -(fv + pv * dpow(1 + r, n)) * r
+                        / (dpow(1 + r, n) - 1);
+        return calcErr == ERR_NONE;
+    case 0: {
+        /* N per Bisektion auf FV(N) */
+        double lo = 0, hi = 10000, flo, fhi;
+        int k;
+        flo = TvmFv(lo, i, pv, pmt) - fv;
+        fhi = TvmFv(hi, i, pv, pmt) - fv;
+        if (flo * fhi > 0) { calcErr = ERR_DOMAIN; return 0; }
+        for (k = 0; k < 100; k++) {
+            double mid = (lo + hi) / 2;
+            double fm = TvmFv(mid, i, pv, pmt) - fv;
+            if (flo * fm <= 0) hi = mid;
+            else { lo = mid; flo = fm; }
+        }
+        tiTvm[0] = (lo + hi) / 2;
+        return 1;
+    }
+    case 1: {
+        double lo = -99, hi = 1000, flo, fhi;
+        int k;
+        flo = TvmFv(n, lo, pv, pmt) - fv;
+        fhi = TvmFv(n, hi, pv, pmt) - fv;
+        if (flo * fhi > 0) { calcErr = ERR_DOMAIN; return 0; }
+        for (k = 0; k < 120; k++) {
+            double mid = (lo + hi) / 2;
+            double fm = TvmFv(n, mid, pv, pmt) - fv;
+            if (flo * fm <= 0) hi = mid;
+            else { lo = mid; flo = fm; }
+        }
+        tiTvm[1] = (lo + hi) / 2;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* ---------------- Einheiten-Umrechnung ----------------
+ * Gruppen mit Faktor zur Basiseinheit; Temperatur gesondert. */
+typedef struct { const char *name; double factor; } Unit;
+static const Unit unitLen[] = {
+    { "mm", 0.001 }, { "cm", 0.01 }, { "m", 1 }, { "km", 1000 },
+    { "in", 0.0254 }, { "ft", 0.3048 }, { "yd", 0.9144 },
+    { "mi", 1609.344 }, { 0, 0 }
+};
+static const Unit unitMass[] = {
+    { "g", 0.001 }, { "kg", 1 }, { "t", 1000 },
+    { "oz", 0.028349523125 }, { "lb", 0.45359237 }, { 0, 0 }
+};
+static const Unit unitVol[] = {
+    { "ml", 0.001 }, { "l", 1 }, { "m3", 1000 },
+    { "gal", 3.785411784 }, { "floz", 0.0295735295625 }, { 0, 0 }
+};
+static const Unit unitTime[] = {
+    { "s", 1 }, { "min", 60 }, { "h", 3600 }, { "d", 86400 },
+    { "wk", 604800 }, { "yr", 31557600 }, { 0, 0 }
+};
+static const Unit unitSpeed[] = {
+    { "m/s", 1 }, { "km/h", 0.277777777777778 },
+    { "mph", 0.44704 }, { "kn", 0.514444444444444 }, { 0, 0 }
+};
+static const Unit unitPress[] = {
+    { "Pa", 1 }, { "hPa", 100 }, { "bar", 100000 },
+    { "atm", 101325 }, { "psi", 6894.757293168 }, { 0, 0 }
+};
+static const Unit unitEnergy[] = {
+    { "J", 1 }, { "kJ", 1000 }, { "cal", 4.184 },
+    { "kcal", 4184 }, { "kWh", 3600000 }, { "eV", 1.602176634e-19 },
+    { 0, 0 }
+};
+static const Unit *unitGroups[7] = {
+    unitLen, unitMass, unitVol, unitTime, unitSpeed,
+    unitPress, unitEnergy
+};
+static const char *unitGroupNames[7] = {
+    "Laenge", "Masse", "Volumen", "Zeit", "Geschw.",
+    "Druck", "Energie"
+};
+
+static double
+UnitConvert(int group, int from, int to, double v)
+{
+    int cnt = 0;
+    if (group < 0 || group > 6) { calcErr = ERR_DOMAIN; return 0; }
+    while (unitGroups[group][cnt].name) cnt++;
+    if (from < 0 || from >= cnt || to < 0 || to >= cnt) {
+        calcErr = ERR_DOMAIN; return 0;
+    }
+    return v * unitGroups[group][from].factor
+             / unitGroups[group][to].factor;
+}
+
+/* Temperatur: 0 Grad C, 1 Grad F, 2 Kelvin */
+static double
+TempConvert(int from, int to, double v)
+{
+    double c;
+    if (from < 0 || from > 2 || to < 0 || to > 2) {
+        calcErr = ERR_DOMAIN; return 0;
+    }
+    c = from == 0 ? v : from == 1 ? (v - 32) * 5 / 9
+                                         : v - 273.15;
+    return to == 0 ? c : to == 1 ? c * 9 / 5 + 32 : c + 273.15;
+}
+
+/* ---------------- Periodensystem (Kurzinfo) ----------------
+ * Symbol, Name, Atommasse fuer H..Og (118). Kompakt als
+ * drei parallele Listen; Namen auf Deutsch. */
+static const char *elemSym[118] = {
+    "H","He","Li","Be","B","C","N","O","F","Ne","Na","Mg","Al","Si",
+    "P","S","Cl","Ar","K","Ca","Sc","Ti","V","Cr","Mn","Fe","Co","Ni",
+    "Cu","Zn","Ga","Ge","As","Se","Br","Kr","Rb","Sr","Y","Zr","Nb",
+    "Mo","Tc","Ru","Rh","Pd","Ag","Cd","In","Sn","Sb","Te","I","Xe",
+    "Cs","Ba","La","Ce","Pr","Nd","Pm","Sm","Eu","Gd","Tb","Dy","Ho",
+    "Er","Tm","Yb","Lu","Hf","Ta","W","Re","Os","Ir","Pt","Au","Hg",
+    "Tl","Pb","Bi","Po","At","Rn","Fr","Ra","Ac","Th","Pa","U","Np",
+    "Pu","Am","Cm","Bk","Cf","Es","Fm","Md","No","Lr","Rf","Db","Sg",
+    "Bh","Hs","Mt","Ds","Rg","Cn","Nh","Fl","Mc","Lv","Ts","Og"
+};
+static const char *elemName[118] = {
+    "Wasserstoff","Helium","Lithium","Beryllium","Bor","Kohlenstoff",
+    "Stickstoff","Sauerstoff","Fluor","Neon","Natrium","Magnesium",
+    "Aluminium","Silizium","Phosphor","Schwefel","Chlor","Argon",
+    "Kalium","Calcium","Scandium","Titan","Vanadium","Chrom","Mangan",
+    "Eisen","Cobalt","Nickel","Kupfer","Zink","Gallium","Germanium",
+    "Arsen","Selen","Brom","Krypton","Rubidium","Strontium","Yttrium",
+    "Zirkonium","Niob","Molybdaen","Technetium","Ruthenium","Rhodium",
+    "Palladium","Silber","Cadmium","Indium","Zinn","Antimon","Tellur",
+    "Iod","Xenon","Caesium","Barium","Lanthan","Cer","Praseodym",
+    "Neodym","Promethium","Samarium","Europium","Gadolinium","Terbium",
+    "Dysprosium","Holmium","Erbium","Thulium","Ytterbium","Lutetium",
+    "Hafnium","Tantal","Wolfram","Rhenium","Osmium","Iridium","Platin",
+    "Gold","Quecksilber","Thallium","Blei","Bismut","Polonium","Astat",
+    "Radon","Francium","Radium","Actinium","Thorium","Protactinium",
+    "Uran","Neptunium","Plutonium","Americium","Curium","Berkelium",
+    "Californium","Einsteinium","Fermium","Mendelevium","Nobelium",
+    "Lawrencium","Rutherfordium","Dubnium","Seaborgium","Bohrium",
+    "Hassium","Meitnerium","Darmstadtium","Roentgenium","Copernicium",
+    "Nihonium","Flerovium","Moscovium","Livermorium","Tenness",
+    "Oganesson"
+};
+static const double elemMass[118] = {
+    1.008,4.003,6.94,9.012,10.81,12.011,14.007,15.999,18.998,20.180,
+    22.990,24.305,26.982,28.085,30.974,32.06,35.45,39.948,39.098,
+    40.078,44.956,47.867,50.942,51.996,54.938,55.845,58.933,58.693,
+    63.546,65.38,69.723,72.630,74.922,78.971,79.904,83.798,85.468,
+    87.62,88.906,91.224,92.906,95.95,98,101.07,102.91,106.42,107.87,
+    112.41,114.82,118.71,121.76,127.60,126.90,131.29,132.91,137.33,
+    138.91,140.12,140.91,144.24,145,150.36,151.96,157.25,158.93,
+    162.50,164.93,167.26,168.93,173.05,174.97,178.49,180.95,183.84,
+    186.21,190.23,192.22,195.08,196.97,200.59,204.38,207.2,208.98,
+    209,210,222,223,226,227,232.04,231.04,238.03,237,244,243,247,
+    247,251,252,257,258,259,266,267,268,269,270,277,278,281,282,
+    285,286,289,290,293,294,294
+};
+
+#ifdef __GEOS__
+#pragma code_seg("DrawCode2")
+#endif
+/* ---------------- TI-Basic-Teilmenge (PRGM) ----------------
+ * Programme: 3 Plaetze, je 24 Zeilen zu 63 Zeichen.
+ * Verstanden werden: Disp, Input, Prompt, Zuweisung (->),
+ * If/Then/Else/End, For(...)/End, While/End, Repeat/End,
+ * Lbl/Goto, Return, Stop, Pause, ClrHome, Ausdruck allein.
+ * Input/Prompt nehmen den aktuellen Variablenwert (kein
+ * Warten auf Eingabe mitten im Lauf) - ehrliche Teilmenge,
+ * siehe README. Ausgabe landet in prgmOut-Zeilen. */
+#define NPROG 3
+#define PROGLINES 24
+static char tiProg[NPROG][PROGLINES][64];
+static char tiProgName[NPROG][16] = { "PROG1", "PROG2", "PROG3" };
+static char prgmOut[16][64];
+static int prgmOutN;
+
+static void
+PrgmOutLine(const char *s)
+{
+    if (prgmOutN < 16) scopy(prgmOut[prgmOutN++], s, 64);
+}
+
+/* Fuehrende Leerzeichen weg, Zeile kopieren. */
+static void
+TrimLine(const char *src, char *dst, int max)
+{
+    int i = 0, n = 0;
+    while (src[i] == ' ') i++;
+    while (src[i] && n < max - 1) dst[n++] = src[i++];
+    while (n > 0 && dst[n - 1] == ' ') n--;
+    dst[n] = 0;
+}
+
+static int
+StartsWith(const char *s, const char *pre)
+{
+    int i = 0;
+    while (pre[i]) {
+        if (s[i] != pre[i]) return 0;
+        i++;
+    }
+    return 1;
+}
+
+/* Passendes End zu einem Block ab Zeile start suchen
+ * (Then/For/While/Repeat zaehlen als Blockanfang). */
+static int
+FindBlockEnd(int prog, int start)
+{
+    int depth = 0, i;
+    char line[64];
+    for (i = start; i < PROGLINES; i++) {
+        TrimLine(tiProg[prog][i], line, 64);
+        if (seq_(line, "Then") || StartsWith(line, "For(")
+            || StartsWith(line, "While") || StartsWith(line, "Repeat"))
+            depth++;
+        else if (seq_(line, "End")) {
+            depth--;
+            if (depth == 0) return i;
+        }
+    }
+    return PROGLINES - 1;
+}
+
+/* Programm ausfuehren; Rueckgabe 0 ok, sonst Fehlercode.
+ * Schrittzaehler gegen Endlosschleifen. */
+static int
+RunProgram(int prog)
+{
+    int pc = 0, steps = 0;
+    /* Schleifen-Stapel: Zeile des Anfangs, Zielvariable,
+     * Endwert, Schrittweite, Art (0 For, 1 While, 2 Repeat) */
+    int loopLine[8], loopVar[8], loopKind[8], loopN = 0;
+    double loopEnd[8], loopStep[8];
+    if (prog < 0 || prog >= NPROG) return ERR_UNDEF;
+    prgmOutN = 0;
+    calcErr = ERR_NONE;
+    while (pc >= 0 && pc < PROGLINES) {
+        char line[64], out[80];
+        TrimLine(tiProg[prog][pc], line, 64);
+        if (++steps > 20000) {
+            PrgmOutLine("ERR:TOO MANY STEPS");
+            return ERR_MEMORY;
+        }
+        if (line[0] == 0) { pc++; continue; }
+        if (seq_(line, "Stop") || seq_(line, "Return")) break;
+        if (seq_(line, "ClrHome")) { prgmOutN = 0; pc++; continue; }
+        if (StartsWith(line, "Pause")) { pc++; continue; }
+        if (StartsWith(line, "Disp")) {
+            const char *rest = line + 4;
+            while (*rest == ' ') rest++;
+            if (rest[0] == '"') {
+                /* Text in Anfuehrungszeichen */
+                char txt[64];
+                int i = 1, n = 0;
+                while (rest[i] && rest[i] != '"' && n < 63)
+                    txt[n++] = rest[i++];
+                txt[n] = 0;
+                PrgmOutLine(txt);
+            } else if (rest[0]) {
+                int r = EvalStatement(rest, out, 80);
+                if (r < 0) {
+                    PrgmOutLine(ErrText(calcErr));
+                    return calcErr;
+                }
+                PrgmOutLine(out);
+            }
+            pc++;
+            continue;
+        }
+        if (StartsWith(line, "Input") || StartsWith(line, "Prompt")) {
+            /* Wert steht schon in der Variablen; nur anzeigen. */
+            const char *rest = line + (line[0] == 'I' ? 5 : 6);
+            char msg[64];
+            while (*rest == ' ' || *rest == ',') rest++;
+            if (rest[0] >= 'A' && rest[0] <= 'Z') {
+                char t[40];
+                msg[0] = rest[0]; msg[1] = '='; msg[2] = 0;
+                FmtCx(tiVar[rest[0] - 'A'], t);
+                sappend(msg, t, 64);
+                PrgmOutLine(msg);
+            }
+            pc++;
+            continue;
+        }
+        if (StartsWith(line, "If ")) {
+            Val v;
+            if (EvalExpr(line + 3, 0, 0, &v)) {
+                PrgmOutLine(ErrText(calcErr));
+                return calcErr;
+            }
+            if (ValReal(&v) != 0) {
+                pc++;   /* Then-Zeile oder Einzelbefehl folgt */
+                {
+                    char nx[64];
+                    if (pc < PROGLINES) {
+                        TrimLine(tiProg[prog][pc], nx, 64);
+                        if (seq_(nx, "Then")) pc++;
+                    }
+                }
+            } else {
+                /* Then-Block ueberspringen, ggf. Else ausfuehren */
+                char nx[64];
+                int hasThen = 0, i, depth = 0, elseLine = -1;
+                if (pc + 1 < PROGLINES) {
+                    TrimLine(tiProg[prog][pc + 1], nx, 64);
+                    hasThen = seq_(nx, "Then");
+                }
+                if (!hasThen) { pc += 2; continue; }
+                for (i = pc + 1; i < PROGLINES; i++) {
+                    TrimLine(tiProg[prog][i], nx, 64);
+                    if (seq_(nx, "Then") || StartsWith(nx, "For(")
+                        || StartsWith(nx, "While")
+                        || StartsWith(nx, "Repeat"))
+                        depth++;
+                    else if (seq_(nx, "Else") && depth == 1)
+                        elseLine = i;
+                    else if (seq_(nx, "End")) {
+                        depth--;
+                        if (depth == 0) break;
+                    }
+                }
+                pc = elseLine >= 0 ? elseLine + 1 : i + 1;
+            }
+            continue;
+        }
+        if (seq_(line, "Then")) { pc++; continue; }
+        if (seq_(line, "Else")) {
+            /* Then-Zweig lief: bis zum End springen. */
+            int depth = 1, i;
+            char nx[64];
+            for (i = pc + 1; i < PROGLINES; i++) {
+                TrimLine(tiProg[prog][i], nx, 64);
+                if (seq_(nx, "Then") || StartsWith(nx, "For(")
+                    || StartsWith(nx, "While")
+                    || StartsWith(nx, "Repeat"))
+                    depth++;
+                else if (seq_(nx, "End")) {
+                    depth--;
+                    if (depth == 0) break;
+                }
+            }
+            pc = i + 1;
+            continue;
+        }
+        if (StartsWith(line, "For(")) {
+            /* For(I,1,10) oder For(I,1,10,2) */
+            char inner[64];
+            int i = 4, n = 0, var;
+            Val args[3];
+            const char *p;
+            int na = 0;
+            while (line[i] && line[i] != ')' && n < 63)
+                inner[n++] = line[i++];
+            inner[n] = 0;
+            var = inner[0] - 'A';
+            if (var < 0 || var >= 26) {
+                PrgmOutLine("ERR:SYNTAX");
+                return ERR_SYNTAX;
+            }
+            p = inner + 2;   /* hinter "I," */
+            while (*p && na < 3) {
+                char part[32];
+                int k = 0, depth = 0;
+                while (*p && (*p != ',' || depth > 0)) {
+                    if (*p == '(') depth++;
+                    if (*p == ')') depth--;
+                    if (k < 31) part[k++] = *p;
+                    p++;
+                }
+                part[k] = 0;
+                if (*p == ',') p++;
+                if (EvalExpr(part, 0, 0, &args[na])) {
+                    PrgmOutLine(ErrText(calcErr));
+                    return calcErr;
+                }
+                na++;
+            }
+            if (na < 2 || loopN >= 8) {
+                PrgmOutLine("ERR:SYNTAX");
+                return ERR_SYNTAX;
+            }
+            tiVar[var].re = ValReal(&args[0]);
+            tiVar[var].im = 0;
+            loopLine[loopN] = pc;
+            loopVar[loopN] = var;
+            loopKind[loopN] = 0;
+            loopEnd[loopN] = ValReal(&args[1]);
+            loopStep[loopN] = na >= 3 ? ValReal(&args[2]) : 1;
+            loopN++;
+            pc++;
+            continue;
+        }
+        if (StartsWith(line, "While")) {
+            Val v;
+            const char *cond = line + 5;
+            while (*cond == ' ') cond++;
+            if (EvalExpr(cond, 0, 0, &v)) {
+                PrgmOutLine(ErrText(calcErr));
+                return calcErr;
+            }
+            if (ValReal(&v) == 0) {
+                pc = FindBlockEnd(prog, pc) + 1;
+                continue;
+            }
+            if (loopN == 0 || loopLine[loopN - 1] != pc) {
+                if (loopN >= 8) return ERR_MEMORY;
+                loopLine[loopN] = pc;
+                loopKind[loopN] = 1;
+                loopVar[loopN] = -1;
+                loopN++;
+            }
+            pc++;
+            continue;
+        }
+        if (StartsWith(line, "Repeat")) {
+            if (loopN == 0 || loopLine[loopN - 1] != pc) {
+                if (loopN >= 8) return ERR_MEMORY;
+                loopLine[loopN] = pc;
+                loopKind[loopN] = 2;
+                loopVar[loopN] = -1;
+                loopN++;
+            }
+            pc++;
+            continue;
+        }
+        if (seq_(line, "End")) {
+            if (loopN > 0) {
+                int top = loopN - 1;
+                if (loopKind[top] == 0) {
+                    int var = loopVar[top];
+                    tiVar[var].re += loopStep[top];
+                    if ((loopStep[top] > 0
+                         && tiVar[var].re <= loopEnd[top])
+                        || (loopStep[top] < 0
+                            && tiVar[var].re >= loopEnd[top])) {
+                        pc = loopLine[top] + 1;
+                        continue;
+                    }
+                    loopN--;
+                    pc++;
+                    continue;
+                } else if (loopKind[top] == 1) {
+                    pc = loopLine[top];
+                    continue;
+                } else {
+                    /* Repeat: Bedingung steht in der Repeat-Zeile */
+                    char rl[64];
+                    const char *cond;
+                    Val v;
+                    TrimLine(tiProg[prog][loopLine[top]], rl, 64);
+                    cond = rl + 6;
+                    while (*cond == ' ') cond++;
+                    if (EvalExpr(cond, 0, 0, &v)) {
+                        PrgmOutLine(ErrText(calcErr));
+                        return calcErr;
+                    }
+                    if (ValReal(&v) == 0) {
+                        pc = loopLine[top] + 1;
+                        continue;
+                    }
+                    loopN--;
+                    pc++;
+                    continue;
+                }
+            }
+            pc++;
+            continue;
+        }
+        if (StartsWith(line, "Lbl ")) { pc++; continue; }
+        if (StartsWith(line, "Goto ")) {
+            char want[64];
+            int i, found = -1;
+            scopy(want, "Lbl ", 64);
+            sappend(want, line + 5, 64);
+            for (i = 0; i < PROGLINES; i++) {
+                char nx[64];
+                TrimLine(tiProg[prog][i], nx, 64);
+                if (seq_(nx, want)) { found = i; break; }
+            }
+            if (found < 0) {
+                PrgmOutLine("ERR:LABEL");
+                return ERR_UNDEF;
+            }
+            loopN = 0;
+            pc = found + 1;
+            continue;
+        }
+        /* Sonst: Ausdruck oder Zuweisung ausfuehren. */
+        {
+            int r = EvalStatement(line, out, 80);
+            if (r < 0) {
+                PrgmOutLine(ErrText(calcErr));
+                return calcErr;
+            }
+            pc++;
+        }
+    }
+    return 0;
+}
+
+/* ---------------- Tastenlayout (Original-Anordnung) ----------------
+ * 50 Tasten in der Reihenfolge des TI-84. kind: 0 Graph-Taste
+ * (hell), 1 Funktion (dunkel), 2 Zahl (hellgrau), 3 2nd (blau),
+ * 4 ALPHA (gruen), 5 Pfeil, 6 ENTER. second/alpha sind die
+ * Beschriftungen ueber der Taste (blau bzw. gruen). */
+#define NKEYS 50
+typedef struct {
+    const char *main;
+    const char *second;
+    const char *alpha;
+    byte kind;
+    byte row;       /* Zeile 0..9 im Tastaturfeld */
+    byte col;       /* Spalte 0..4 */
+} TiKey;
+
+static const TiKey tiKeys[NKEYS] = {
+    /* Graph-Reihe */
+    { "Y=",     "STAT PLOT", "F1", 0, 0, 0 },
+    { "WINDOW", "TBLSET",    "F2", 0, 0, 1 },
+    { "ZOOM",   "FORMAT",    "F3", 0, 0, 2 },
+    { "TRACE",  "CALC",      "F4", 0, 0, 3 },
+    { "GRAPH",  "TABLE",     "F5", 0, 0, 4 },
+    /* 2nd, MODE, DEL und Pfeilkreuz rechts */
+    { "2nd",    "",          "",   3, 1, 0 },
+    { "MODE",   "QUIT",      "",   1, 1, 1 },
+    { "DEL",    "INS",       "",   1, 1, 2 },
+    { "^",      "",          "",   5, 1, 3 },   /* Pfeil hoch */
+    { "ALPHA",  "A-LOCK",    "",   4, 2, 0 },
+    { "X,T,n",  "LINK",      "",   1, 2, 1 },
+    { "STAT",   "LIST",      "",   1, 2, 2 },
+    { "<",      "",          "",   5, 2, 3 },   /* Pfeil links */
+    { ">",      "",          "",   5, 2, 4 },   /* Pfeil rechts */
+    { "v",      "",          "",   5, 3, 3 },   /* Pfeil runter */
+    /* Hauptfeld, fuenf Spalten */
+    { "MATH",   "TEST",      "A",  1, 3, 0 },
+    { "APPS",   "ANGLE",     "B",  1, 3, 1 },
+    { "PRGM",   "DRAW",      "C",  1, 3, 2 },
+    { "VARS",   "DISTR",     "",   1, 3, 3 },
+    { "CLEAR",  "",          "",   1, 3, 4 },
+    { "x^-1",   "MATRIX",    "D",  1, 4, 0 },
+    { "SIN",    "SIN^-1",    "E",  1, 4, 1 },
+    { "COS",    "COS^-1",    "F",  1, 4, 2 },
+    { "TAN",    "TAN^-1",    "G",  1, 4, 3 },
+    { "^",      "pi",        "H",  1, 4, 4 },
+    { "x^2",    "sqrt",      "I",  1, 5, 0 },
+    { ",",      "EE",        "J",  1, 5, 1 },
+    { "(",      "{",         "K",  1, 5, 2 },
+    { ")",      "}",         "L",  1, 5, 3 },
+    { "/",      "e",         "M",  1, 5, 4 },
+    { "LOG",    "10^",       "N",  1, 6, 0 },
+    { "7",      "u",         "O",  2, 6, 1 },
+    { "8",      "v",         "P",  2, 6, 2 },
+    { "9",      "w",         "Q",  2, 6, 3 },
+    { "*",      "[",         "R",  1, 6, 4 },
+    { "LN",     "e^",        "S",  1, 7, 0 },
+    { "4",      "L4",        "T",  2, 7, 1 },
+    { "5",      "L5",        "U",  2, 7, 2 },
+    { "6",      "L6",        "V",  2, 7, 3 },
+    { "-",      "]",         "W",  1, 7, 4 },
+    { "STO>",   "RCL",       "X",  1, 8, 0 },
+    { "1",      "L1",        "Y",  2, 8, 1 },
+    { "2",      "L2",        "Z",  2, 8, 2 },
+    { "3",      "L3",        "th", 2, 8, 3 },
+    { "+",      "MEM",       "\"", 1, 8, 4 },
+    { "ON",     "OFF",       "",   1, 9, 0 },
+    { "0",      "CATALOG",   " ",  2, 9, 1 },
+    { ".",      "i",         ":",  2, 9, 2 },
+    { "(-)",    "ANS",       "?",  2, 9, 3 },
+    { "ENTER",  "ENTRY",     "",   6, 9, 4 }
+};
+
+/* Tasten-Kennungen in derselben Reihenfolge wie tiKeys. */
+enum {
+    K_YEQ, K_WINDOW, K_ZOOM, K_TRACE, K_GRAPH,
+    K_2ND, K_MODE, K_DEL, K_UP,
+    K_ALPHA, K_XTN, K_STAT, K_LEFT, K_RIGHT, K_DOWN,
+    K_MATH, K_APPS, K_PRGM, K_VARS, K_CLEAR,
+    K_XINV, K_SIN, K_COS, K_TAN, K_POW,
+    K_X2, K_COMMA, K_LPAREN, K_RPAREN, K_DIV,
+    K_LOG, K_7, K_8, K_9, K_MUL,
+    K_LN, K_4, K_5, K_6, K_SUB,
+    K_STO, K_1, K_2, K_3, K_ADD,
+    K_ON, K_0, K_DOT, K_NEG, K_ENTER
+};
+
+/* Schriftgroessen der Systemschriften (wie GeoDrum/GeoWeihnacht):
+ * Berkeley/Esquire/University 9,10,12,14,18(,24), Bison 9,12,14.
+ * Die Wunschgroesse wird auf eine vorhandene gerundet. */
+#define FONTROLE_TEXT   0   /* Berkeley */
+#define FONTROLE_LABEL  1   /* Esquire */
+#define FONTROLE_NUMBER 2   /* Bison */
+#define FONTROLE_TITLE  3   /* University */
+
+static word
+SnapFontSize(word role, word want)
+{
+    static const byte sizes[4][6] = {
+        { 9, 10, 12, 14, 18, 18 },
+        { 9, 10, 12, 14, 18, 18 },
+        { 9, 12, 14, 14, 14, 14 },
+        { 9, 10, 12, 14, 18, 24 }
+    };
+    word i, best = sizes[role & 3][0];
+    sword bestDiff = 1000;
+    for (i = 0; i < 6; i++) {
+        sword diff = (sword) sizes[role & 3][i] - (sword) want;
+        if (diff < 0) diff = (sword) -diff;
+        if (diff < bestDiff || (diff == bestDiff && sizes[role & 3][i] > best)) {
+            bestDiff = diff;
+            best = sizes[role & 3][i];
+        }
+    }
+    return best;
+}
+
+/* Obergrenze fuer die Glyphenbox einer Systemschrift bei
+ * der Nenngroesse nominal (1.5): anderthalb mal Nenn-
+ * groesse plus 4 Punkte Reserve, reine Integer-Rechnung.
+ * Warum nicht messen? 1.4 mass die echten Metriken mit
+ * GrFontMetrics - die Ziffern wurden vollstaendig, aber
+ * bei Johannes ergab 1+1 danach 0 statt 2: Das Vermessen
+ * vieler nie gezeichneter Groessen/Stile laesst den Font-
+ * Treiber Schriften erzeugen und stoerte auf seinem
+ * Coprozessor-/Math-Library-Pfad den FP-Zustand (dieselbe
+ * Klasse wie das manuelle FloatInit bis 1.2, das falsches
+ * ERR:OVERFLOW gab). In Basebox war nichts davon sichtbar.
+ * Die Obergrenze ist bewusst grosszuegig: Selbst wenn
+ * Bison fett auf dem Zielsystem fast doppelt so hoch ist
+ * wie die Nenngroesse (bei Johannes ragte die 2 bei
+ * Zeilenhoehe Nenngroesse + 3 noch in den Eingabe-
+ * Streifen), bleibt die Ziffer vollstaendig in ihrer
+ * Zeile. Passt die Zeile dann nicht mehr sechsmal ins
+ * Display, waehlt die Oberflaeche eine kleinere Nenn-
+ * groesse, statt abzuschneiden (TiLcdLineFits unten). */
+static sword
+TiFontBoxBound(word nominal)
+{
+    return (sword) (nominal + nominal / 2 + 4);
+}
+
+/* Zeilenhoehe im Display (1.5): Schriftbox-Obergrenze
+ * plus 5 Punkte Trennung zur naechsten Zeile (Unter-
+ * laengen g/y/p, Komma), nie kleiner als Nenngroesse + 3
+ * wie bis 1.3. Kein Messen, kein FP, keine neue API -
+ * nur Integer, damit der Zeichenweg die Rechnung nie
+ * wieder stoeren kann (1.4: 1+1 = 0 bei Johannes). */
+static sword
+TiLcdLineHeight(word nominal)
+{
+    sword h = (sword) (TiFontBoxBound(nominal) + 5);
+    if (h < (sword) nominal + 3) h = (sword) nominal + 3;
+    return h;
+}
+
+/* Passt eine Zeile dieser Hoehe noch sinnvoll ins Display?
+ * Mindestens sechs Zeilen sollen sichtbar bleiben (Status,
+ * zwei Verlaufseintraege mit Ergebnis, Eingabezeile); ist
+ * die Schrift dafuer zu hoch, waehlt die Oberflaeche die
+ * naechstkleinere Nenngroesse, statt Zeilen abzuschneiden. */
+static int
+TiLcdLineFits(sword lcdH, sword lineH)
+{
+    if (lineH < 8) return 0;
+    return lineH * 6 <= lcdH + lineH / 2;
+}
+
+/* Unterkante der Ergebniszeile auf dem Home-Screen: Die
+ * Eingabezeile beginnt bei lcdB - lineH - 4, die Ergebnis-
+ * zeile eine Zeilenhoehe darueber. Ihre Glyphenbox (numH)
+ * muss oberhalb des Eingabe-Streifens enden, den das Teil-
+ * Neuzeichnen beim Tippen mit Displayfarbe fuellt - sonst
+ * wird die untere Haelfte der Ziffer uebermalt (1.4);
+ * die Obergrenze aus 1.5 haelt numH unter lineH. */
+#ifndef __GEOS__
+/* Nur fuer den Host-Pruefstand: Die Oberflaeche braucht
+ * die Unterkante nicht selbst, sie folgt aus Zeilenhoehe
+ * und Metriken; geprueft wird die Ungleichung unten. */
+static sword
+TiHomeResultBottom(sword lcdB, sword lineH, sword numH)
+{
+    return (sword) (lcdB - 2 * lineH - 4 + numH);
+}
+#endif
+
+static sword
+TiEditStripTop(sword lcdB, sword lineH)
+{
+    return (sword) (lcdB - lineH - 6);
+}
+
+static sword
+ClampS(sword v, sword lo, sword hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* Gehaeuse-Geometrie: Das Rechnergehaeuse behaelt sein
+ * Seitenverhaeltnis (etwa 0.60 Breite/Hoehe) und waechst
+ * proportional mit dem Fenster, bis maximiert/Vollbild.
+ * Bei breitem Fenster bleibt links/rechts Platz fuer die
+ * Zusatztafel (Verlauf/Hilfe), das Gehaeuse bleibt original. */
+static void
+BodyRect(sword W, sword H, sword *l, sword *t, sword *r, sword *b)
+{
+    sword bw = (sword) ((sdword) H * 60 / 100);
+    sword bh = H - 8;
+    if (bw > W - 8) {
+        bw = W - 8;
+        bh = (sword) ((sdword) bw * 100 / 60);
+        if (bh > H - 8) bh = H - 8;
+    }
+    *l = (W - bw) / 2;
+    *t = (H - bh) / 2;
+    *r = *l + bw;
+    *b = *t + bh;
+}
+
+/* Display-Rechteck im Gehaeuse (oberes Drittel). */
+static void
+LcdRect(sword bl, sword bt, sword br, sword bb,
+        sword *l, sword *t, sword *r, sword *b)
+{
+    sword bw = br - bl, bh = bb - bt;
+    *l = bl + (sword) ((sdword) bw * 7 / 100);
+    *r = br - (sword) ((sdword) bw * 7 / 100);
+    *t = bt + (sword) ((sdword) bh * 4 / 100);
+    *b = bt + (sword) ((sdword) bh * 34 / 100);
+}
+
+/* Tasten-Rechteck: Tastaturfeld unter dem Display, 10 Zeilen
+ * (Graph-Reihe flacher, Pfeile als Kreuz rechts oben).
+ * Ueber jeder Taste ist Platz fuer 2nd-/ALPHA-Beschriftung. */
+static void
+KeyRect(int key, sword bl, sword bt, sword br, sword bb,
+        sword *l, sword *t, sword *r, sword *b)
+{
+    sword bw = br - bl, bh = bb - bt;
+    sword fx = bl + (sword) ((sdword) bw * 5 / 100);
+    sword fw = (sword) ((sdword) bw * 90 / 100);
+    sword fy = bt + (sword) ((sdword) bh * 37 / 100);
+    sword fh = bb - (sword) ((sdword) bh * 2 / 100) - fy;
+    sword rowH = fh / 10;
+    sword colW = fw / 5;
+    int row = tiKeys[key].row, col = tiKeys[key].col;
+    sword gapX = colW * 10 / 100;
+    sword labelH = rowH * 34 / 100;   /* Platz fuer Zweitbeschriftung */
+    if (key == K_UP || key == K_DOWN || key == K_LEFT || key == K_RIGHT) {
+        /* Pfeilkreuz rechts in den Zeilen 1 und 2 (wie im
+         * Original): hoch oben mittig, links/rechts in der
+         * Mitte, runter unten mittig. Die MATH-Zeile darunter
+         * bleibt frei. */
+        sword padL = fx + colW * 3 + gapX / 2;
+        sword padR = fx + colW * 5 - gapX / 2;
+        sword padT = fy + rowH + labelH;
+        sword padB = fy + rowH * 3 - rowH * 8 / 100;
+        sword padW = padR - padL, padH = padB - padT;
+        if (key == K_UP) {
+            *l = padL + padW / 3; *r = padR - padW / 3;
+            *t = padT; *b = padT + padH / 3;
+        } else if (key == K_DOWN) {
+            *l = padL + padW / 3; *r = padR - padW / 3;
+            *t = padB - padH / 3; *b = padB;
+        } else if (key == K_LEFT) {
+            *l = padL; *r = padL + padW / 3;
+            *t = padT + padH / 3; *b = padB - padH / 3;
+        } else {
+            *l = padR - padW / 3; *r = padR;
+            *t = padT + padH / 3; *b = padB - padH / 3;
+        }
+        return;
+    } else {
+        *l = fx + colW * col + gapX / 2;
+        *r = fx + colW * (col + 1) - gapX / 2;
+    }
+    *t = fy + rowH * row + labelH;
+    *b = fy + rowH * (row + 1) - rowH * 8 / 100;
+    if (*b <= *t + 4) *b = *t + 4;
+}
+
+/* Welche Taste liegt unter dem Punkt? -1 wenn keine. */
+static int
+KeyAt(sword x, sword y, sword bl, sword bt, sword br, sword bb)
+{
+    int i, pass;
+    /* Zwei Durchgaenge (1.2): erst die exakte Tastenflaeche,
+     * dann etwas Luft ringsum - die Luecke mit der 2nd-/
+     * ALPHA-Beschriftung gehoert zur Taste darunter, kleine
+     * Zeiger-Versaetze duerfen nicht ins Leere laufen, aber
+     * eine Nachbartaste wird nie gestohlen. */
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < NKEYS; i++) {
+            sword l, t, r, b;
+            KeyRect(i, bl, bt, br, bb, &l, &t, &r, &b);
+            if (pass == 0) {
+                if (x >= l && x <= r && y >= t && y <= b) return i;
+            } else {
+                if (x >= l - 3 && x <= r + 3
+                    && y >= t - 7 && y <= b + 3) return i;
+            }
+        }
+    }
+    return -1;
+}
+
+/* Graphen-Fenster brauchbar? Endlich, Xmax>Xmin, Ymax>Ymin
+ * und Teilstriche nicht so fein, dass Gitter/Achsen in
+ * Millionen Linien laufen (Xscl=1e-9 hing in 1.1). */
+static int
+TiWindowValid(double xmin, double xmax, double xscl,
+              double ymin, double ymax, double yscl)
+{
+    if (!dfinite(xmin) || !dfinite(xmax) || !dfinite(xscl)
+        || !dfinite(ymin) || !dfinite(ymax) || !dfinite(yscl))
+        return 0;
+    if (xmax <= xmin || ymax <= ymin) return 0;
+    if (xscl <= 0 || yscl <= 0) return 0;
+    if ((xmax - xmin) / xscl > 200) return 0;
+    if ((ymax - ymin) / yscl > 200) return 0;
+    return 1;
+}
+
+/* ---------------- Teil-Aktualisierung (1.1) ----------------
+ * In 1.0 verwarf jede Eingabe den Bild-Cache, malte die
+ * ganze Szene (Gehäuse, 50 Tasten mit Beschriftungen,
+ * Verlauf/Hilfe) neu und blitterte das volle Fenster - auf
+ * Johannes' Hardware wurde dabei erst alles schwarz und
+ * baute sich dann langsam wieder auf. Ab 1.1 bleibt die
+ * ruhende Szene im HugeBitmap-Cache stehen; eine Eingabe
+ * malt nur den geänderten Ausschnitt in den Cache und
+ * blittert nur diesen Ausschnitt auf den Bildschirm
+ * (Muster wie GeoDrum 1.1). Die Entscheidung, welcher
+ * Ausschnitt nötig ist, steht hier im Rechenkern, damit
+ * der Host-Prüfstand sie mitprüfen kann:
+ *   EDITLINE  nur die Eingabezeile unten im Display
+ *             (Tippen, Cursor, Löschen auf dem Home-Screen)
+ *   STATUS    nur die Statuszeile oben im Display
+ *             (2nd/ALPHA umschalten) plus die eine Taste
+ *   TRACE     nur Fadenkreuz/Fusszeile als Überlagerung
+ *             über dem Graphen im Cache
+ *   LCD       das ganze Display (Menü, Y=, GRAPH, ENTER)
+ *   HIST      zusätzlich die Verlaufstafel (nach ENTER)
+ *   KEYS      zusätzlich die geänderte(n) Taste(n)
+ *             (Druck-Feedback, 2nd-/ALPHA-Ring)
+ * Voll neu gemalt wird nur bei Start, Grössenänderung
+ * und Farbwechsel. */
+#define TI_DIRTY_LCD      1
+#define TI_DIRTY_HIST     2
+#define TI_DIRTY_KEYS     4
+#define TI_DIRTY_EDITLINE 8
+#define TI_DIRTY_STATUS   16
+#define TI_DIRTY_TRACE    32
+
+/* Zustand, der im Cache sichtbar ist bzw. sichtbar werden
+ * soll. mod fasst 2nd/ALPHA/A-Lock/Winkelmodus zusammen,
+ * home/graph sagen, welcher Bildschirm es ist. */
+typedef struct {
+    int screen;     /* Bildschirm-Nummer */
+    int err;        /* Fehleranzeige an */
+    int off;        /* Display aus (2nd+ON) */
+    int histN;      /* Zahl der Verlaufseinträge */
+    int mod;        /* 2nd/ALPHA/A-Lock/DEG kodiert */
+    int home;       /* Home-Screen */
+    int graph;      /* Graph-Screen */
+} TiCacheState;
+
+/* Welcher Ausschnitt muss neu auf den Bildschirm, wenn der
+ * Cache den Zustand "cache" zeigt und jetzt "now" gilt?
+ * graphClean heisst: Der Graph im Cache (ohne Fadenkreuz)
+ * entspricht noch Fenster und Funktionen, also genügt die
+ * Überlagerung. Ohne gültigen Cache ruft die Oberfläche
+ * diese Funktion gar nicht erst auf (dann Vollaufbau). */
+static int
+TiDirtyFlags(const TiCacheState *cache, const TiCacheState *now,
+             int graphClean)
+{
+    int flags = 0;
+    if (cache->histN != now->histN) {
+        flags |= TI_DIRTY_HIST;
+        if (now->home) flags |= TI_DIRTY_LCD;
+    }
+    if (cache->screen != now->screen || cache->err != now->err
+        || cache->off != now->off) {
+        return flags | TI_DIRTY_LCD;
+    }
+    /* Display aus: Im dunklen Display aendert sich nichts,
+     * nur die Taste (Druck-Feedback beim Loslassen nach
+     * 2nd+ON darf keine Eingabezeile ins Dunkel malen). */
+    if (now->off) return flags | TI_DIRTY_KEYS;
+    /* Fehleranzeige: Auswahl Quit/Goto steht im Display,
+     * also Display neu statt Eingabezeile darueber. */
+    if (now->err) return flags | TI_DIRTY_LCD;
+    if (cache->mod != now->mod) {
+        /* Auf dem Graphen steht keine Statusanzeige, dort
+         * ändert sich nur der Ring um die 2nd-/ALPHA-Taste.
+         * Sonst das ganze Display (1.2): In 1.1 kam nur die
+         * Statuszeile neu auf den Schirm und 2ND/ALPHA blieb
+         * unsichtbar, obwohl der Umschalter aktiv war - so
+         * wirkte das folgende ENTER wie wirkungslos. Display
+         * ist immer noch nur ein Ausschnitt, kein Vollbild. */
+        if (now->graph && graphClean)
+            return flags | TI_DIRTY_KEYS;
+        return flags | TI_DIRTY_LCD | TI_DIRTY_KEYS;
+    }
+    if (flags) return flags;
+    if (now->home) return TI_DIRTY_EDITLINE;
+    if (now->graph && graphClean) return TI_DIRTY_TRACE;
+    return TI_DIRTY_LCD;
+}
+
+/* Ein Ausschnitt der Fensterfläche. */
+typedef struct {
+    sword l, t, r, b;
+} TiRect;
+
+static sdword
+TiRectArea(const TiRect *rc)
+{
+    if (rc->r <= rc->l || rc->b <= rc->t) return 0;
+    return (sdword) (rc->r - rc->l) * (rc->b - rc->t);
+}
+
+#ifndef __GEOS__
+/* Anteil des Ausschnitts an der Fensterfläche in Promille,
+ * für Prüfstand und Übergabe ("pro Tastendruck x Promille
+ * statt 1000"). In der App selbst wird er nicht gebraucht. */
+static int
+TiRectPermille(const TiRect *rc, sword W, sword H)
+{
+    sdword win = (sdword) W * H;
+    if (win <= 0) return 1000;
+    return (int) (TiRectArea(rc) * 1000 / win);
+}
+#endif
+
+/* Display-Ausschnitt inklusive Rahmen. PaintAll verschiebt
+ * die Display-Oberkante um 12 Punkte unter den Schriftzug,
+ * der Rahmen beginnt 4 Punkte darüber. */
+static void
+TiLcdDirtyRect(sword W, sword H, TiRect *rc)
+{
+    sword bl, bt, br, bb;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    LcdRect(bl, bt, br, bb, &rc->l, &rc->t, &rc->r, &rc->b);
+    rc->l -= 4;
+    rc->t += 8;
+    rc->r += 4;
+    rc->b += 4;
+}
+
+/* Eingabezeile unten im Display (Home-Screen): eine
+ * Zeilenhöhe plus Cursor-Luft. lineH ist die Display-
+ * Zeilenhöhe der Oberfläche. */
+static void
+TiEditLineRect(sword W, sword H, sword lineH, TiRect *rc)
+{
+    sword bl, bt, br, bb;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    LcdRect(bl, bt, br, bb, &rc->l, &rc->t, &rc->r, &rc->b);
+    rc->t = TiEditStripTop(rc->b, lineH);
+}
+
+/* Statuszeile oben im Display (2ND/ALPHA/DEG/RAD). */
+static void
+TiStatusRect(sword W, sword H, sword lineH, TiRect *rc)
+{
+    sword bl, bt, br, bb;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    LcdRect(bl, bt, br, bb, &rc->l, &rc->t, &rc->r, &rc->b);
+    rc->t += 12;
+    rc->b = rc->t + lineH + 4;
+}
+
+/* Verlaufstafel links (nur bei breitem Fenster sichtbar,
+ * sonst leeres Rechteck). Masse wie PaintPanels. */
+static void
+TiHistRect(sword W, sword H, TiRect *rc)
+{
+    sword bl, bt, br, bb;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    if (bl > 170) {
+        rc->l = 8; rc->t = 8;
+        rc->r = 8 + (bl - 16); rc->b = H - 8;
+    } else {
+        rc->l = rc->r = rc->t = rc->b = 0;
+    }
+    (void) bt; (void) br; (void) bb;
+}
+
+/* Eine Taste inklusive Zweitbeschriftung darüber und
+ * Druck-/Ring-Luft ringsum. */
+static void
+TiKeyDirtyRect(int key, sword W, sword H, TiRect *rc)
+{
+    sword bl, bt, br, bb;
+    sword subSize;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    KeyRect(key, bl, bt, br, bb, &rc->l, &rc->t, &rc->r, &rc->b);
+    subSize = ClampS((br - bl) / 32, 9, 12);
+    rc->l -= 3;
+    rc->t -= subSize + 3;
+    rc->r += 3;
+    rc->b += 3;
+    if (rc->l < 0) rc->l = 0;
+    if (rc->t < 0) rc->t = 0;
+    if (rc->r > W) rc->r = W;
+    if (rc->b > H) rc->b = H;
+}
+
+/* Versatz fuer das Uebergangsbild beim Groessenwechsel
+ * (1.8): Die alte Szene wird mittig in die neue Flaeche
+ * gelegt, waehrend die neue Szene im Puffer entsteht -
+ * statt schwarzem Bildschirm (Johannes, 19.12.2026:
+ * ca. 3 Sekunden schwarz beim Vollbild-Umschalten).
+ * Beim Wachsen ist der Versatz positiv (alte Szene
+ * mittig auf Hintergrund), beim Schrumpfen negativ
+ * (alte Szene mittig beschnitten). Reine Integer-
+ * Rechnung, im Pruefstand getestet. */
+static sword
+TiTransitionOffset(sword newSize, sword oldSize)
+{
+    return (sword) ((newSize - oldSize) / 2);
+}
+
+#endif /* TLOGIC_GOH */
