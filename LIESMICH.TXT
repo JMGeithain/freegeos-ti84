@@ -1,0 +1,114 @@
+Ti84 1.8 - Grafikrechner fuer FreeGEOS
+(ersetzt 1.7, gleicher Paketname)
+
+Neu in 1.8: Johannes hat 1.7 bestaetigt (1+1 = 2,
+1690, maximiert), aber beim Vollbild-Umschalten ca.
+3 Sekunden schwarzer Bildschirm. Ursache: System
+loescht neue Flaeche schwarz, neue Szene entstand
+erst danach im Puffer. Jetzt steht sofort die alte
+Szene als Uebergangsbild mittig auf dem Hintergrund,
+bis die neue Szene am Stueck erscheint - kein
+Schwarz mehr, hin und zurueck. Version "RAD 1.8".
+Johannes hat die 1.8 auf seinem System getestet
+(klein, maximiert, Vollbild; 1+1 = 2,
+1234+567 = 1801). Veroeffentlicht mit genau den
+von ihm getesteten Dateien.
+======================================
+
+Aelter - 1.7: Ursache gefunden. Johannes' Diagnose:
+1.6 lief bei ihm, About zeigte "FP-Test OK", aber
+Home gab 1+1 = 0, nur "2" = 0, "Ans" = 0. Die
+eigenen double-Stubs waren toter Code: Es fehlten
+die public-Deklarationen, und Glue linkt die
+watcomc-Library hartcodiert dazu, sobald ein
+Watcom-FP-Extern referenziert wird. 1.6 rechnete
+also weiter ueber den Coprozessor-Pfad seines
+Systems. 1.7: Stubs heissen TiFDA usw. und sind
+public, tools/rename_stubs.py benennt die Referenzen
+im Objekt um, tools/check_imports.py prueft die
+Importtabelle (nur geos/ui/ansic, kein watcomc).
+Vergleichs-Stubs setzen die CPU-Flags. Zahlen werden
+ganzzahlig eingelesen und angezeigt. Version steht
+im LCD ("RAD 1.7") und im About; die Diagnose zeigt
+FP, Parser, Home, FmtNum(2) und Hex-Rohwerte.
+======================================
+
+Aelter - 1.6: Eigene Software-Arithmetik gebaut,
+aber wegen fehlender public-Deklarationen nie
+eingebunden (siehe 1.7). FP-Test im About ergaenzt.
+======================================
+
+Aelter - 1.5: GrFontMetrics entfernt, Zeilenhoehe
+als Integer-Obergrenze. Ziffern vollstaendig, aber
+1+1 ergab bei Johannes weiter 0.
+======================================
+
+Aelter - 1.4: Ziffern vollstaendig (groessere
+Zeilenhoehe), aber 1+1 = 0 bei Johannes, siehe 1.5.
+In 1.3 war vom Ergebnis 2 nur der obere Bogen
+sichtbar, weil die Zeilenhoehe fuer Bison fett zu
+klein war.
+======================================
+
+Aelter - 1.3: In 1.2 gab auf Johannes' System jede
+
+Neu in 1.3: In 1.2 gab auf Johannes' System jede
+Rechnung ERR:OVERFLOW, selbst 1+1. Ursache-Verdacht:
+Ti84 legte einen eigenen Float-Stapel ueber den
+automatischen der Math-Bibliothek; mit Coprozessor-
+Pfad kann das den FP-Stapel verschieben, sodass der
+Endlichkeits-Vergleich einen falschen Wert sah.
+Basebox (reine Emulation) sah den Fehler nie. Jetzt:
+kein manuelles FloatInit/FloatExit, Endlichkeits-
+pruefung ohne grosse Konstante/Bitmuster (x/x == 1),
+ERR:OVERFLOW nur noch ueber der TI-Grenze
+9.999999999E99, alle Werte deterministisch
+initialisiert, kaputte INI-/Moduswerte saniert.
+Fix-Formatierung: 1690 mit Fix 2 = 1690.00.
+======================================
+
+Aelter - 1.2: Zwei Fehler aus Johannes' Test behoben.
+(1) ENTER tat auf dem Home-Screen nichts: Das Start-
+fenster war zu hoch fuer den sichtbaren Bereich, die
+untersten Tasten (ENTER, +, 1, 0) wurden gemalt, bekamen
+aber keine Maus-Klicks; dazu schluckten ALPHA/A-LOCK und
+ein haengender 2nd-Schalter das ENTER still. Jetzt
+wertet ENTER immer aus oder zeigt einen Fehler - per
+Maus und Computer-Tastatur. (2) Absturz KR-07 im
+Y=-Editor mit sin(2/cos(8: Unvollstaendige Funktionen
+melden jetzt ERR:SYNTAX mit Ruecksprung in den Editor,
+statt abzustuerzen. Der Schwarz-Fix aus 1.1 (nur
+geaenderte Ausschnitte) bleibt unveraendert.
+======================================
+
+Nicht mit Texas Instruments verbunden; unabhaengiges
+Hobby-Projekt im TI-84-Tastenlayout.
+
+Installation
+------------
+Eine der beiden Dateien in den Ordner WORLD kopieren
+(nicht beide gleichzeitig):
+
+  fertig\ti84.geo    165.386 Byte  normal / 16 Farben
+  fertig\ti84ec.geo  230.370 Byte  Echtfarben (EC)
+
+Danach erscheint "Ti84" bzw. "EC Ti84" in WORLD.
+Altes Symbol? Alte Geode entfernen, Ordner aktualisieren
+oder GEOS neu starten.
+
+Bedienung kurz
+--------------
+- Tasten anklicken oder Computer-Tastatur benutzen
+  (Ziffern, + - * / ^ ( ) . , Enter, Backspace, Escape,
+  Pfeile, Buchstaben fuer Variablen).
+- F1-F5 = Y=, WINDOW, ZOOM, TRACE, GRAPH; F11 = Vollbild.
+- Strg+Z / Strg+Y = Undo/Redo der Eingabe.
+- Ansicht-Menue: Vollbild, 16 Farben, Echtfarben.
+- 2nd+ON = Display aus, beliebige Taste weckt.
+- Info ueber File-Menue, ESC schliesst den Dialog.
+
+Alle Texte in PC/GEOS-Systemschriften (Berkeley, Bison,
+Esquire, University) fuer bessere Lesbarkeit.
+
+Ausfuehrlich: README.md. Testschritte: TESTANLEITUNG.TXT.
+Veroeffentlicht als Version 1.8 (getestete Dateien).

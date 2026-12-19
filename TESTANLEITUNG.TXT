@@ -1,0 +1,92 @@
+Ti84 1.8 - Testanleitung (ersetzt 1.7)
+========================
+
+Dateien (eine davon nach WORLD kopieren, alte 1.7
+ersetzen, nicht beide gleichzeitig - gleiches Token;
+danach GEOS neu starten):
+  ti84.geo    165.386 Byte  normal / 16 Farben
+  ti84ec.geo  230.370 Byte  Echtfarben (EC)
+
+Bitte zuerst: Version ablesen - im LCD muss oben
+rechts "RAD 1.8" (bzw. "DEG 1.8") stehen. Dann
+der Vollbild-Test (der eigentliche 1.8-Fix):
+F11 Vollbild und wieder zurueck, auch Maximieren -
+kein schwarzer Bildschirm mehr? Stattdessen steht
+sofort der Rechner als Uebergangsbild, bis die neue
+Groesse am Stueck erscheint. Bitte Zeitgefuehl
+melden: Wie lange bis zur neuen Szene, und ist
+irgendwann noch Schwarz zu sehen? Danach
+kleines Fenster: zweimal 1+1 ENTER (vollstaendige
+2), nur "2" ENTER (2), "Ans" ENTER (2), "1" ENTER
+(1), 1234+456 ENTER (1690), maximiert/Vollbild
+wiederholen. Diagnose: 2nd + Plus-Taste (MEM),
+"1:About Ti84" - alle Zeilen ablesen oder
+Screenshot: FP OK, Parser 1+1 und Zahl2, Home und
+Fmt2, Hex P/A = 4000000000000000.
+Falls es wieder 0 gibt, bitte melden: die
+About-Diagnosezeilen als Screenshot, dazu die
+Ergebnisse von nur "2", "Ans" und "1" einzeln und
+welche Fassung (normal/EC) installiert ist.
+
+A. Einfache Rechnungen, kleines Fenster wie beim Start
+   1. 1+1 tippen (Computer-Tastatur), Enter der
+      Computer-Tastatur. Erwartung: 2.
+   2. 0 ENTER. Erwartung: 0.
+   3. 1234 ENTER. Erwartung: 1234.
+   4. 1/2 ENTER. Erwartung: 0.5.
+   5. 1234+456 tippen, dann die gezeichnete ENTER-
+      Taste unten rechts per Maus anklicken.
+      Erwartung: 1690.
+   6. 1213+456 per Maus-Tasten klicken, Maus-ENTER.
+      Erwartung: 1669.
+   7. Dasselbe maximiert/Vollbild (F11), einmal Maus-
+      ENTER, einmal Tastatur-Enter.
+   Rueckmeldung bitte: Kommt bei allen das Ergebnis?
+   Falls noch ERR:OVERFLOW: bei welcher Eingabe, Maus
+   oder Tastatur, kleine oder maximierte Ansicht,
+   welche Fassung (normal/EC)? Steht in deiner
+   GEOS.INI ein Abschnitt [math] mit coprocessor= ?
+   (Das war der Hauptverdacht fuer den Unterschied
+   zwischen deinem System und Basebox.)
+
+B. Echter Ueberlauf muss weiter Fehler geben
+   1. 9 EE 99 * 9 ENTER (EE ist 2nd+Komma-Taste).
+      Erwartung: ERR:OVERFLOW mit 1:Quit / 2:Goto.
+   2. 2:Goto holt den Ausdruck unveraendert zurueck,
+      CLEAR, dann 6*7 ENTER -> 42.
+   3. 1/0 ENTER -> ERR:DIVIDE BY 0, Goto, Ausdruck
+      steht unveraendert da.
+
+C. Y=-Editor (Regression aus 1.2, war KR-07)
+   1. Y= oeffnen. Y1=sin(2, Y2=cos(8 eingeben,
+      GRAPH. Erwartung: ERR:SYNTAX mit 1:Quit /
+      2:Goto, Goto zurueck in den Editor. Kein KR.
+   2. Y1 zu sin(2X), Y2 zu cos(8X) korrigieren,
+      GRAPH: beide Kurven. TRACE: X/Y-Anzeige.
+
+Danach bitte der Reihe nach:
+
+1. Schwarz-Test: Schnell 1213+456 tippen und per Maus
+   klicken, klein und maximiert. Kein Schwarz, kein
+   Neuaufbau - nur Eingabezeile/Taste aendert sich?
+2. ENTER-Sonderfaelle: 1234+456, ALPHA anklicken,
+   ENTER per Maus -> 1690. Nach Y=-Editor-Besuch
+   (Y=, dann 2nd+MODE) noch einmal 1213+456 ENTER.
+3. MODE: Sci/Eng/Fix 2 umstellen, 1690 muss als
+   1.69E3 bzw. 1690.00 erscheinen, nie OVERFLOW.
+4. ON/OFF: 2nd+ON dunkelt LCD, beliebige Taste weckt
+   (die weckende Taste wird nicht eingegeben).
+5. Fenster maximieren und F11 Vollbild: Gehaeuse,
+   Display, Tasten wachsen proportional, Verlauf
+   links, Hilfe rechts, Pfeilkreuz sichtbar?
+6. Ansicht-Menue: 16 Farben und Echtfarben.
+7. Icon in WORLD: grosse Ansicht und Listenansicht.
+8. Info-Dialog (File-Menue) zeigt "Version 1.8",
+   ESC schliesst.
+9. Schliessen und wieder oeffnen: Winkelmodus und
+   Y1/Y2 bleiben erhalten, 1+1 gibt weiter 2?
+
+Rueckmeldung bitte mit: Fassung (normal/EC),
+Ergebnis der Szenen A, B, C einzeln, Fenstergroesse,
+Maus oder Tastatur bei ENTER, [math]-Abschnitt der
+GEOS.INI falls vorhanden, gern mit Screenshot.
