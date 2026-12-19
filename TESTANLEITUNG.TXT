@@ -1,15 +1,22 @@
-Ti84 1.8 - Testanleitung (ersetzt 1.7)
+Ti84 1.9 - Testanleitung (ersetzt 1.8)
 ========================
 
-Dateien (eine davon nach WORLD kopieren, alte 1.7
+Dateien (eine davon nach WORLD kopieren, alte 1.8
 ersetzen, nicht beide gleichzeitig - gleiches Token;
 danach GEOS neu starten):
   ti84.geo    165.386 Byte  normal / 16 Farben
   ti84ec.geo  230.370 Byte  Echtfarben (EC)
 
 Bitte zuerst: Version ablesen - im LCD muss oben
-rechts "RAD 1.8" (bzw. "DEG 1.8") stehen. Dann
-der Vollbild-Test (der eigentliche 1.8-Fix):
+rechts "RAD 1.9" (bzw. "DEG 1.9") stehen. Dann
+der eigentliche 1.9-Test: Datei-Menue, "Info
+ueber Ti84" - steht dort Johannes' JME-Logo (das
+runde schwarz-weisse Zeichen) ueber "Grafikrechner
+fuer FreeGEOS", "2026 (c) by Moellerjaner" und
+"Johannes Moeller, Syhra"? "Version 1.9" ablesen,
+ESC schliesst die Infobox, danach noch einmal
+oeffnen und mit OK schliessen. Gern Screenshot.
+Danach der Vollbild-Test (1.8-Fix, unveraendert):
 F11 Vollbild und wieder zurueck, auch Maximieren -
 kein schwarzer Bildschirm mehr? Stattdessen steht
 sofort der Rechner als Uebergangsbild, bis die neue
@@ -81,8 +88,8 @@ Danach bitte der Reihe nach:
    links, Hilfe rechts, Pfeilkreuz sichtbar?
 6. Ansicht-Menue: 16 Farben und Echtfarben.
 7. Icon in WORLD: grosse Ansicht und Listenansicht.
-8. Info-Dialog (File-Menue) zeigt "Version 1.8",
-   ESC schliesst.
+8. Info-Dialog (Datei-Menue) zeigt JME-Logo und
+   "Version 1.9", ESC schliesst, OK schliesst.
 9. Schliessen und wieder oeffnen: Winkelmodus und
    Y1/Y2 bleiben erhalten, 1+1 gibt weiter 2?
 

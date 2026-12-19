@@ -1,8 +1,26 @@
-# Ti84 1.8 – Grafikrechner für FreeGEOS
+# Ti84 1.9 – Grafikrechner für FreeGEOS
 
 ![Ti84 klein](bilder/ti84-klein.png)
 ![Ti84 Vollbild mit Verlauf und Hilfe](bilder/ti84-vollbild.png)
 ![Ti84 Graph](bilder/ti84-graph.png)
+![Ti84 Infobox mit JME-Logo](bilder/ti84-info.png)
+
+**Neu in 1.9 (Johannes' Wunsch, 20.12.2026):** Sein
+JME-Logo steht jetzt in der Infobox (Datei-Menü →
+„Info über Ti84“), wie in seinen anderen Programmen
+(GeoLemminge, GeoDrum). Die Logo-Datei `tlogo.goh`
+ist bytegleich von dort übernommen (72 × 72, nur
+Schwarz/Dunkelgrau/Weiß); vorher stand dort ein
+Rechner-Bild. Copyright-Zeile jetzt „2026 © by
+Möllerjaner / Johannes Möller, Syhra“. Sonst keine
+Änderung: Rechnung, Übergangsbild und alle
+Funktionen wie in 1.8. Version „RAD 1.9“ im LCD,
+„Version 1.9“ in der Infobox, ESC schließt sie.
+**1.9 ersetzt 1.8** (gleiche Dateigrößen, weil das
+Logo gleich groß ist). Noch nicht hochgeladen:
+Der Upload ins Repository `freegeos-ti84` erfolgt
+erst nach Johannes' Retest und OK mit genau den
+getesteten Dateien; dort steht bis dahin die 1.8.
 
 **Neu in 1.8 (Johannes' Rückmeldung zu 1.7,
 19.12.2026):** Rechnung auf seinem System bestätigt
@@ -507,5 +525,7 @@ Flüssigkeit beim Skalieren/Zeichnen, echte Farben
 (2nd blau, ALPHA grün), Tastaturverhalten und Lesbarkeit
 der kleinen 2nd-/ALPHA-Beschriftungen auf seiner Hardware.
 
-Veröffentlicht als Version 1.8 mit genau den Dateien, die
-Johannes auf seinem System getestet hat.
+Version 1.8 wurde mit genau den Dateien veröffentlicht,
+die Johannes auf seinem System getestet hat. Version 1.9
+(JME-Logo in der Infobox) ist noch nicht hochgeladen und
+folgt nach seinem Retest und OK.

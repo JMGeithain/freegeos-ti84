@@ -1,7 +1,19 @@
-Ti84 1.8 - Grafikrechner fuer FreeGEOS
-(ersetzt 1.7, gleicher Paketname)
+Ti84 1.9 - Grafikrechner fuer FreeGEOS
+(ersetzt 1.8, gleicher Paketname)
 
-Neu in 1.8: Johannes hat 1.7 bestaetigt (1+1 = 2,
+Neu in 1.9: Johannes' JME-Logo steht jetzt in der
+Infobox (Datei-Menue, "Info ueber Ti84"), wie in
+seinen anderen Programmen (GeoLemminge, GeoDrum).
+Logo-Datei bytegleich von dort uebernommen (72x72,
+nur Schwarz/Dunkelgrau/Weiss), vorher Rechner-Bild.
+Copyright: "2026 (c) by Moellerjaner / Johannes
+Moeller, Syhra". Sonst keine Aenderung. Version
+"RAD 1.9", Infobox "Version 1.9", ESC schliesst.
+Noch nicht hochgeladen; Upload nach Johannes'
+Retest und OK, im Repository steht bis dahin 1.8.
+======================================
+
+Aelter - 1.8: Johannes hat 1.7 bestaetigt (1+1 = 2,
 1690, maximiert), aber beim Vollbild-Umschalten ca.
 3 Sekunden schwarzer Bildschirm. Ursache: System
 loescht neue Flaeche schwarz, neue Szene entstand
