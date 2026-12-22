@@ -2840,6 +2840,12 @@ static char *
 EditBuf(void)
 {
     ClampState();
+    /* Gegenstueck zu GoScreen: erst alle Felder pruefen
+     * und in Zwischenwerte lesen, dann erst uebernehmen.
+     * So bleibt der alte Zustand stehen, wenn ein Feld
+     * fehlerhaft ist, statt halb aktualisiert zu werden.
+     * Rueckgabe 0 heisst: Fehleranzeige zeigen, nicht
+     * den Bildschirm wechseln. */
     switch (sScreen) {
     case SCR_HOME: return sEdit;
     case SCR_LISTEDIT: case SCR_MATEDIT: case SCR_UNIT:
@@ -2972,7 +2978,19 @@ GoScreen(int scr)
     sPrevScreen = sScreen;
     sScreen = scr;
     sGraphMsg[0] = 0;
+    /* Feld-Editoren (Y=, WINDOW, TBLSET, FINANCE, PRGM)
+     * teilen sich sFieldLbl/sFieldBuf: GoScreen fuellt
+     * Beschriftung und Starttext je Bildschirm,
+     * CommitFields schreibt sie beim Verlassen zurueck.
+     * Bildschirme ohne Felder setzen hier nur Auswahl
+     * oder Eingabepuffer auf ihren Anfangszustand. */
     switch (scr) {
+    /* Die Beschriftung haengt vom Funktionsmodus ab:
+     * parametrisch X1T=/Y1T= paarweise, polar r1=..r3=,
+     * Folge u(n)/v(n), sonst Y1..Y0. "/=" zeigt eine
+     * ausgeschaltete Funktion an (tiYOn), "=" eine aktive.
+     * sFieldCur ans Textende, damit man gleich weiter-
+     * schreiben kann. */
     case SCR_YEDIT:
         if (tiFuncMode == 1) {
             sFieldN = 6;
@@ -3017,6 +3035,10 @@ GoScreen(int scr)
         sFieldSel = 0;
         sFieldCur = slen(sFieldBuf[0]);
         break;
+    /* Xres steht fest auf 1 und wird in CommitFields
+     * nicht ausgewertet; das Feld zeigt den Wert nur an,
+     * wie beim Vorbild. Warum gerade 1, ist im Code
+     * nicht dokumentiert. */
     case SCR_WINDOW:
         sFieldN = 7;
         SetFieldNum(0, "Xmin=", tiXmin);
@@ -3063,6 +3085,11 @@ GoScreen(int scr)
         sFieldSel = 0;
         sFieldCur = 2;
         break;
+        /* Zelle uebernehmen und eine Zeile weiter;
+         * bei Fehler bleibt der Cursor stehen, damit
+         * man die Eingabe korrigieren kann. Gleiches
+         * Muster im Matrix-Editor, dort spaltenweise
+         * mit Zeilenumbruch am rechten Rand. */
     case SCR_LISTEDIT:
         sCellBuf[0] = 0;
         sCellCur = 0;
@@ -3284,8 +3311,20 @@ OpenMenu(int menuId)
     sMenuN = 0;
     sMenuSel = 0;
     sMenuScroll = 0;
+    /* Ein Menue ist nur eine Liste aus Beschriftung,
+     * Art (MI_INSERT/MI_MENU/MI_SCREEN/MI_ACTION/MI_EVAL)
+     * und Nutztext bzw. Nummer; gezeichnet und bedient
+     * wird sie generisch. sMenuReturn merkt sich den
+     * Ausgangsbildschirm, aber nur beim ersten Oeffnen:
+     * Untermenues duerfen ihn nicht ueberschreiben,
+     * sonst kaeme man nicht mehr zurueck. */
     if (sScreen != SCR_MENU) sMenuReturn = sScreen;
     switch (menuId) {
+    /* Die meisten Eintraege fuegen nur Text in die
+     * Eingabe ein (MI_INSERT); die drei ">"-Eintraege
+     * oeffnen Untermenues (MI_MENU). Der Nutztext ist
+     * das, was im Ausdruck landet, die Beschriftung
+     * darf davon abweichen (z. B. "xRoot: ^(1/"). */
     case MENU_MATH:
         scopy(sMenuTitle, "MATH", 32);
         MenuAdd(">Frac", MI_INSERT, 0, ">Frac");
@@ -3363,6 +3402,11 @@ OpenMenu(int menuId)
         MenuAdd("acosh(", MI_INSERT, 0, "acosh(");
         MenuAdd("atanh(", MI_INSERT, 0, "atanh(");
         break;
+    /* DRAW legt fertige Objekte mit festen Beispiel-
+     * werten an; die Beschriftung nennt ein Beispiel
+     * (Line(0,0,1,1)), angelegt wird z. B. die Fenster-
+     * diagonale. Eigene Koordinaten gibt es hier nicht,
+     * das ist eine bewusste Vereinfachung. */
     case MENU_DRAW:
         scopy(sMenuTitle, "DRAW", 32);
         MenuAdd("ClrDraw", MI_ACTION, ACT_DRAW_CLEAR, 0);
@@ -3403,6 +3447,10 @@ OpenMenu(int menuId)
         MenuAdd("stdDev(", MI_INSERT, 0, "stdDev(");
         MenuAdd("variance(", MI_INSERT, 0, "variance(");
         break;
+        /* Matrizennamen [A].. werden in der Schleife
+         * gebaut statt einzeln hingeschrieben; rref/ref/
+         * Inverse/Transponierte sind MI_EVAL, sie werden
+         * sofort ausgewertet statt nur eingefuegt. */
     case MENU_MATRIX: {
         int i;
         scopy(sMenuTitle, "MATRIX", 32);
@@ -3643,6 +3691,11 @@ DoAction(int act)
         sappend(sGraphMsg, sEdit, 64);
         RedrawChange();
         return;
+    /* CALC-Aktionen arbeiten auf der TRACE-Funktion
+     * und ab der aktuellen TRACE-Position; ohne TRACE
+     * ab der Fenstermitte. Ergebnis landet als Text in
+     * sGraphMsg und der TRACE-Cursor springt auf die
+     * gefundene Stelle, damit man sie im Bild sieht. */
     case ACT_CALC_ZERO: case ACT_CALC_MIN: case ACT_CALC_MAX:
     case ACT_CALC_DERIV: case ACT_CALC_ISECT: {
         int yi = sTraceFunc;
@@ -3704,6 +3757,10 @@ DoAction(int act)
         RedrawChange();
         return;
     }
+        /* Kennwerte von L1 (bei 2-Var zusaetzlich der
+         * Mittelwert von L2) als Info-Zeilen zusammen-
+         * bauen und zugleich in tiStat* ablegen, damit
+         * sie im VARS-Menue weiterverwendbar sind. */
     case ACT_STAT_1VAR: case ACT_STAT_2VAR: {
         double mean, sx, sigma, n, sum, sumsq, q1, med, q3;
         if (!ListStats(0, &mean, &sx, &sigma, &n, &sum, &sumsq)) {
@@ -3740,6 +3797,11 @@ DoAction(int act)
         }
         return;
     }
+        /* Alle Regressionen lesen L1/L2 und schreiben
+         * tiRegA/B/C/R; Exp/Pwr/Ln laufen ueber dieselbe
+         * TransReg mit Modus 0/1/2 (Transformieren,
+         * lineare Regression, zuruecktransformieren).
+         * Angezeigt wird r, bei QuadReg R2 und c. */
     case ACT_STAT_LINREG: case ACT_STAT_QUADREG:
     case ACT_STAT_EXPREG: case ACT_STAT_PWRREG:
     case ACT_STAT_LNREG: {
@@ -3865,6 +3927,13 @@ DoAction(int act)
         sDrawN = 0;
         GoScreen(SCR_GRAPH);
         return;
+        /* Zeichenobjekte werden als Art plus bis zu
+         * vier Parameter in sDrawKind/sDrawP abgelegt
+         * und beim Zeichnen des Graphen mit ausgegeben;
+         * ist die Liste voll (NDRAW), passiert nichts.
+         * Die Startwerte sind an das aktuelle Fenster
+         * angelehnt (Diagonale, Radius = Viertel der
+         * Fensterbreite, Text oben links). */
     case ACT_DRAW_LINE: case ACT_DRAW_HORZ: case ACT_DRAW_VERT:
     case ACT_DRAW_TANGENT: case ACT_DRAW_CIRCLE:
     case ACT_DRAW_SHADE: case ACT_DRAW_TEXT:
@@ -4078,6 +4147,10 @@ EnterKey(void)
     case SCR_MENU:
         MenuSelect(sMenuSel);
         return;
+    /* ENTER in Feld-Editoren: naechstes Feld, im
+     * letzten Feld weiter zum Zielbildschirm (GRAPH
+     * bzw. TABLE). Gespeichert wird beim Verlassen
+     * ueber LeaveFields/CommitFields, nicht hier. */
     case SCR_YEDIT:
         if (tiFuncMode == 0 && sFieldCur == 0) {
             /* Auf dem Gleichheitszeichen: Funktion an/aus */
@@ -4110,6 +4183,10 @@ EnterKey(void)
             SwitchScreen(sScreen == SCR_WINDOW ? SCR_GRAPH : SCR_TABLE);
         }
         return;
+        /* ENTER loest die Groesse des gewaehlten Feldes
+         * aus den anderen vier auf und schreibt alle
+         * Felder neu; bei Fehler bleibt man mit Fehler-
+         * anzeige im Editor. */
     case SCR_FINANCE:
         if (CommitFields() && TvmSolve(sFieldSel)) {
             static const char *lbl[5] = { "N=", "I%=", "PV=", "PMT=", "FV=" };
@@ -4162,6 +4239,11 @@ EnterKey(void)
     case SCR_MODE:
         GoScreen(SCR_HOME);
         return;
+        /* ENTER im Graphen hat drei Aufgaben, in dieser
+         * Reihenfolge: offene CALC-Abfrage beantworten
+         * (value bzw. Integral-Grenzen in zwei Schritten
+         * Lower/Upper), Zoom-Box-Ecke setzen, sonst
+         * TRACE an/aus. */
     case SCR_GRAPH:
         if (sCalcPrompt) {
             Val v;
@@ -4210,6 +4292,11 @@ EnterKey(void)
             RedrawChange();
             return;
         }
+        /* Erste Ecke merken, zweite Ecke beim naechsten
+         * ENTER; die Reihenfolge der Ecken ist egal,
+         * min/max wird unten sortiert. Ein entartetes
+         * Rechteck (Breite oder Hoehe null) aendert das
+         * Fenster nicht. */
         if (sZoomBox == 1) {
             sZoomX1 = sTraceX;
             sZoomY1 = sCursorY;
@@ -4269,6 +4356,10 @@ EnterKey(void)
         GoScreen(SCR_PRGMOUT);
         return;
     }
+        /* Plot uebernehmen und zum Graphen. sPlotOn
+         * steht vor und nach GoScreen auf 1; GoScreen
+         * fasst sPlotOn nicht an, warum doppelt, ist im
+         * Code nicht dokumentiert. */
     case SCR_PLOTSET:
         sPlotOn = 1;
         GoScreen(SCR_GRAPH);
@@ -4380,6 +4471,10 @@ ArrowKey(int dir)
         if (dir == 1) sTblScroll++;
         else if (dir == 0 && sTblScroll > 0) sTblScroll--;
         break;
+        /* Pfeil wechselt die Zelle und uebernimmt vorher
+         * die laufende Eingabe (CommitCell), damit nichts
+         * verloren geht; an den Raendern bleibt man stehen
+         * statt umzubrechen. Matrix-Editor ebenso. */
     case SCR_LISTEDIT:
         CommitCell();
         if (dir == 0 && sListRow > 0) sListRow--;
@@ -4402,6 +4497,12 @@ ArrowKey(int dir)
         if (dir == 0 && sProgSel > 0) sProgSel--;
         else if (dir == 1 && sProgSel < NPROG - 1) sProgSel++;
         break;
+        /* Zeilen: Gruppe, Von-Einheit, Zu-Einheit,
+         * Wert. Links/rechts blaettert in der Zeile im
+         * Kreis (Modulo); ein Gruppenwechsel setzt Von/Zu
+         * auf den Anfang, weil die alte Auswahl in der
+         * neuen Gruppe nicht existieren muss. Gruppe 7
+         * (Temperatur) hat fest drei Einheiten. */
     case SCR_UNIT: {
         int maxFrom, maxTo;
         if (dir == 0 && sUnitRow > 0) sUnitRow--;
