@@ -1,39 +1,43 @@
-Ti84 1.9 - Testanleitung (ersetzt 1.8)
+Ti84 1.9.2 - Testanleitung (ersetzt 1.9.1)
 ========================
 
-Dateien (eine davon nach WORLD kopieren, alte 1.8
+Dateien (eine davon nach WORLD kopieren, alte 1.9.1
 ersetzen, nicht beide gleichzeitig - gleiches Token;
 danach GEOS neu starten):
-  ti84.geo    165.386 Byte  normal / 16 Farben
-  ti84ec.geo  230.370 Byte  Echtfarben (EC)
+  ti84.geo    167.992 Byte  normal / 16 Farben
+  ti84ec.geo  234.348 Byte  Echtfarben (EC)
 
 Bitte zuerst: Version ablesen - im LCD muss oben
-rechts "RAD 1.9" (bzw. "DEG 1.9") stehen. Dann
-der eigentliche 1.9-Test: Datei-Menue, "Info
-ueber Ti84" - steht dort Johannes' JME-Logo (das
-runde schwarz-weisse Zeichen) ueber "Grafikrechner
-fuer FreeGEOS", "2026 (c) by Moellerjaner" und
-"Johannes Moeller, Syhra"? "Version 1.9" ablesen,
-ESC schliesst die Infobox, danach noch einmal
-oeffnen und mit OK schliessen. Gern Screenshot.
-Danach der Vollbild-Test (1.8-Fix, unveraendert):
-F11 Vollbild und wieder zurueck, auch Maximieren -
-kein schwarzer Bildschirm mehr? Stattdessen steht
-sofort der Rechner als Uebergangsbild, bis die neue
-Groesse am Stueck erscheint. Bitte Zeitgefuehl
-melden: Wie lange bis zur neuen Szene, und ist
-irgendwann noch Schwarz zu sehen? Danach
-kleines Fenster: zweimal 1+1 ENTER (vollstaendige
-2), nur "2" ENTER (2), "Ans" ENTER (2), "1" ENTER
-(1), 1234+456 ENTER (1690), maximiert/Vollbild
-wiederholen. Diagnose: 2nd + Plus-Taste (MEM),
-"1:About Ti84" - alle Zeilen ablesen oder
-Screenshot: FP OK, Parser 1+1 und Zahl2, Home und
-Fmt2, Hex P/A = 4000000000000000.
-Falls es wieder 0 gibt, bitte melden: die
-About-Diagnosezeilen als Screenshot, dazu die
-Ergebnisse von nur "2", "Ans" und "1" einzeln und
-welche Fassung (normal/EC) installiert ist.
+rechts "RAD 1.9.2" (bzw. "DEG 1.9.2") stehen.
+1.9.2 beschleunigt den Vollbild-Wechsel (beide
+Szenen bleiben im Cache, nur sichtbare Fuellreste,
+Tasten-Breitencache, kein doppeltes Neuzeichnen);
+Bild und Verhalten sonst wie 1.9.1. Kerntest mit
+Stopp-Punkt, bitte in dieser Reihenfolge und beim
+ersten Fehler stoppen und melden (Screenshot):
+  1. Start, "RAD 1.9.2" ablesen.
+  2. 1+1 ENTER (Maus-Tasten und Tastatur). Muss 2
+     ergeben (bzw. 2.00 bei Fix 2). STOPP bei 0
+     oder Fehler.
+  3. F11 Vollbild und zurueck, gleich noch zweimal
+     hin und zurueck ohne Tippen dazwischen. Ab dem
+     zweiten Wechsel muss die Szene praktisch sofort
+     stehen (nur noch ein Blit). Kein Schwarz, kein
+     Flackern, keine alte Szene? Bitte Zeitgefuehl
+     melden: Wie lange dauert der erste Wechsel,
+     wie lange die folgenden?
+  4. In Vollbild eine Ziffer tippen (z. B. 7), dann
+     F11 zurueck: Die 7 muss auch im kleinen Fenster
+     in der Eingabezeile stehen (keine veraltete
+     Szene). Dann wieder F11: 7 steht auch dort.
+  5. GRAPH (F5): Kurve zeichnet, F11 hin und zurueck.
+  6. Datei-Menue, "Info ueber Ti84": JME-Logo,
+     "Version 1.9.2", ESC schliesst.
+  7. Ti84 beenden, GEOS verlassen (DOS-Prompt).
+Danach gern die weiteren Punkte unten (unveraendert
+aus 1.9.1). Falls es wieder 0 gibt, bitte melden:
+welche Fassung (normal/EC) installiert ist und bei
+welchem Schritt es passiert.
 
 A. Einfache Rechnungen, kleines Fenster wie beim Start
    1. 1+1 tippen (Computer-Tastatur), Enter der

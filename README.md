@@ -1,9 +1,65 @@
-# Ti84 1.9 – Grafikrechner für FreeGEOS
+# Ti84 1.9.2 – Grafikrechner für FreeGEOS
 
 ![Ti84 klein](bilder/ti84-klein.png)
 ![Ti84 Vollbild mit Verlauf und Hilfe](bilder/ti84-vollbild.png)
 ![Ti84 Graph](bilder/ti84-graph.png)
 ![Ti84 Infobox mit JME-Logo](bilder/ti84-info.png)
+
+**Neu in 1.9.2 (Johannes' Rückmeldung zu 1.9.1,
+26.12.2026):** IZL und Ti84 gehen gut, aber der
+Wechsel auf Vollbild war relativ langsam. Ursache im
+Resize-Pfad: Jeder Größenwechsel verwarf die alte
+Szene, legte eine neue 24-Bit-HugeBitmap an, füllte
+zweimal die ganze Fläche (Übergangsbild und
+Hintergrund, obwohl Gehäuse und Seitentafeln fast
+alles übermalen), malte alle 50 Tasten samt
+mindestens 162 Schriftmessungen neu und blitterte
+die volle Fläche zweimal (zusätzliches
+`MSG_TI_REDRAW` neben der Invalid-Markierung).
+Jetzt bleiben beide Szenen (Fenster und Vollbild) in
+zwei Cache-Plätzen stehen: Hin- und Zurückschalten
+ohne Eingabe dazwischen ist nur noch ein Blit; eine
+Zustands-Nummer (`sSceneGen`, jede Eingabe zählt sie
+hoch) verhindert, dass eine veraltete Szene
+wiederverwendet wird. Gefüllt werden nur noch die
+sichtbaren Reste um Übergangsbild, Gehäuse und
+Tafeln (`TiTransitionFillRects`/`TiBackgroundRects`
+im Kern, host-getestet: Hintergrund 640×480 nur
+23.648 statt 307.200 Punkte), die
+Tasten-Schriftbreiten stehen in einem kleinen
+Breiten-Cache, und das doppelte Neuzeichnen beim
+Resize entfällt. Bild und Verhalten sonst gleich,
+keine Wurzel-/Trig-Rechnung in Startpfaden.
+Version „RAD 1.9.2“ im LCD, „Version 1.9.2“ in der
+Infobox. **1.9.2 ersetzt 1.9.1**, ist aber noch
+nicht hochgeladen: Johannes testet erst (vor allem
+F11 mehrfach hin und zurück, Zeitgefühl), Upload
+nur nach seiner Freigabe mit genau den getesteten
+Dateien. Details in `ARCHITEKTUR.md`.
+
+**Neu in 1.9.1 (Musterumbau, 26.12.2026):** Der
+Rechenkern ist nach dem Notensatz-Rezept (Kritik von
+RainerB, Jirka Kunze und Wilfried: Code in `.goc`
+statt `.goh`, sprechende Variablennamen) eine eigene
+Übersetzungseinheit: Die Implementierung steht in
+`Ti84/tlogic.goc` (4.785 Zeilen), `Ti84/tlogic.goh`
+ist nur noch die Schnittstelle (Konstanten, Typen,
+`extern`-Zustand, Prototypen der 52 Dienste, die das
+Hauptmodul ruft; der Rest bleibt `static` im Modul).
+Kryptische Zustandsnamen sind sprechend umbenannt,
+z. B. `parserText`/`parserPosition`/`parserHasX`
+statt `pS`/`pPos`/`pHasX`, `tiParametricExprs`/
+`tiPolarExprs`/`tiSequenceExprs` statt `tiPar`/
+`tiPol`/`tiSeqF`, `calcError` statt `calcErr`;
+lokale `i`/`j`/`x`/`y` bleiben. Verhalten, Token
+`TI84`/16506, Ressourcen und Code-Segmente sind
+unverändert; keine Wurzel-/Trig-Rechnung in Start-/
+Erstbild-Pfaden, eigene Software-Arithmetik wie
+bisher. Version „RAD 1.9.1“ im LCD, „Version 1.9.1“
+in der Infobox. **1.9.1 ersetzt 1.9**, ist aber noch
+nicht hochgeladen: Johannes testet erst, Upload nur
+nach seiner Freigabe mit genau den getesteten
+Dateien. Details in `ARCHITEKTUR.md`.
 
 **Neu in 1.9 (Johannes' Wunsch, 20.12.2026):** Sein
 JME-Logo steht jetzt in der Infobox (Datei-Menü →
@@ -440,7 +496,7 @@ PROG1-Beispiel (`Disp "HALLO"`, For-Schleife, `Disp I^2`).
 ## Bauen
 
 Quellcode in `Ti84/` (`ti84.goc` Oberfläche/Bedienung,
-`tlogic.goh` Rechenkern, `tsoft.goh`/`tsoft.asm`
+`tlogic.goc` Rechenkern, `tlogic.goh` Schnittstelle, `tsoft.goh`/`tsoft.asm`
 eigene double-Arithmetik, `ti84.gp`). Bauen mit
 pcgeos/OpenWatcom über das Skript (Pfade ggf. per
 `PCGEOS=`/`WATCOM=` anpassen):
@@ -450,8 +506,10 @@ sh tools/build.sh
 ```
 
 Das Skript kopiert die Quellen nach
-`Local/Appl/Ti84`, baut die Objekte, benennt die
-Stub-Referenzen um (`tools/rename_stubs.py`, siehe
+`Local/Appl/Ti84`, erzeugt das Makefile mit `mkmf`
+neu (seit 1.9.1 zwei `.goc`-Module), baut die
+Objekte, benennt die Stub-Referenzen in beiden
+Objekten um (`tools/rename_stubs.py`, siehe
 1.7 oben – ohne diesen Schritt linkt Glue hartcodiert
 `watcomc` dazu und die eigene Arithmetik läuft nicht),
 linkt beide Fassungen nach `fertig/` und prüft die
@@ -475,7 +533,7 @@ Host-Prüfstand (derselbe Rechenkern wie in der App):
 cd test
 gcc -Wall -Wextra -o harness main.c -lm
 ./harness
-# 70568 Pruefungen, 0 Fehler
+# 70575 Pruefungen, 0 Fehler
 ```
 
 Geprüft u. a. Vorrang/Klammern/Potenz, implizite
@@ -486,6 +544,42 @@ Verteilungen gegen Tabellenwerte, Graph-CALC
 (zero/min/max/intersect/Integral), TVM, Einheiten,
 Periodensystem, TI-Basic-Teilmenge, Tastenlayout (50 Tasten)
 und Geometrie bei mehreren Fenstergrößen.
+
+Basebox-Laufzeittest 1.9.2 (640×480, 50.000
+Cycles, Screenshots `shots192/`): NC Start
+„RAD 1.9.2“, `1+1` = 2.00 per Maus-Tasten, F11
+mehrfach hin und zurück (Szene stabil: klein→voll
+0,45–0,52 s, voll→klein nach dem ersten Wechsel
+0,45 s; vorher 1.9.1 voll→klein 1,81–2,10 s, wobei
+das System den Desktop dahinter noch nachmalt),
+in Vollbild getippte „7“ steht nach dem
+Zurückschalten auch im kleinen Fenster (keine
+veraltete Szene), GRAPH-Parabel klein und voll,
+Info „Version 1.9.2“ mit JME-Logo und ESC, Ti84
+beenden und GEOS bis zum DOS-Prompt verlassen.
+EC ebenso: Start, `1+1` = 2.00, F11 hin und
+zurück. Host-Prüfstand: 70.575 Prüfungen, 0 Fehler.
+Ehrlich: Basebox ist schneller als Johannes'
+System, die Zeiten sind nur Vorher/Nachher im
+selben Ablauf; der „GEOS.INI damaged“-Dialog beim
+Beenden ist Altbestand der Testumgebung (auch mit
+1.9/1.9.1), keine 1.9.2-Regression.
+
+Basebox-Laufzeittest 1.9.1 (640×480, Screenshots
+`shots191/`): NC Start „RAD 1.9.1“, `1+1` = 2.00 per
+Maus-Tasten + Tastatur-ENTER, Y=-Editor
+(`Y1=X^2-4`) und GRAPH-Parabel, 2nd-/ALPHA-Ring,
+Vollbild (Ansicht-Menü) und zurück per F11,
+Minimieren/Wiederherstellen mit intaktem Graphen,
+Info „Version 1.9.1“ mit JME-Logo und ESC, Ti84
+beenden und GEOS bis zum DOS-Prompt verlassen.
+EC-Fassung ebenso: Start, `1+1` = 2.00, GRAPH,
+beenden. Host-Prüfstand: 70.568 Prüfungen, 0 Fehler
+(gleiche Zahl wie 1.9). Ehrlich: nur Basebox, kein
+Test auf Johannes' Hardware; der „GEOS.INI damaged“-
+Dialog beim Beenden tritt in dieser Testumgebung
+auch mit der Original-1.9 auf (Altbestand der
+Test-INI, keine 1.9.1-Regression).
 
 Basebox-Laufzeittest mit den exakten 1.7-Dateien
 (Vorschaubilder in `bilder/` aus echten Screenshots,

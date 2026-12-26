@@ -1,7 +1,39 @@
-Ti84 1.9 - Grafikrechner fuer FreeGEOS
-(ersetzt 1.8, gleicher Paketname)
+Ti84 1.9.2 - Grafikrechner fuer FreeGEOS
+(ersetzt 1.9.1)
 
-Neu in 1.9: Johannes' JME-Logo steht jetzt in der
+Neu in 1.9.2: Vollbild-Wechsel beschleunigt
+(Johannes: Ti84 geht gut, F11 relativ langsam).
+Beide Szenen (Fenster und Vollbild) bleiben jetzt
+in zwei Cache-Plaetzen stehen: Hin- und
+Zurueckschalten ohne Eingabe dazwischen ist nur
+noch ein Blit statt Neuaufbau mit neuer Bitmap,
+Vollflaechen-Fuellungen, 50 Tasten und
+Schriftmessungen. Eine Zustands-Nummer verhindert
+veraltete Szenen nach Eingaben. Hintergrund und
+Uebergangsbild fuellen nur noch die sichtbaren
+Reste, Tasten-Schriftbreiten stehen in einem
+Breiten-Cache, doppeltes Neuzeichnen beim Resize
+entfaellt. Bild und Verhalten sonst gleich.
+Version "RAD 1.9.2", Infobox "Version 1.9.2",
+ESC schliesst. Noch nicht hochgeladen; Johannes
+testet erst, Upload nur nach seiner Freigabe.
+======================================
+
+Aelter - 1.9.1: Musterumbau nach dem Notensatz-Rezept
+(Code in .goc statt .goh, sprechende Namen). Der
+Rechenkern ist eine eigene Uebersetzungseinheit
+(Ti84/tlogic.goc), Ti84/tlogic.goh ist nur noch die
+Schnittstelle. Kryptische Namen sind sprechend, z. B.
+parserText/parserPosition/parserHasX statt
+pS/pPos/pHasX und tiParametricExprs/tiPolarExprs/
+tiSequenceExprs statt tiPar/tiPol/tiSeqF. Verhalten,
+Token und Ressourcen unveraendert. Version
+"RAD 1.9.1", Infobox "Version 1.9.1", ESC schliesst.
+Noch nicht hochgeladen; Johannes testet erst, Upload
+nur nach seiner Freigabe.
+======================================
+
+Aelter - 1.9: Johannes' JME-Logo steht jetzt in der
 Infobox (Datei-Menue, "Info ueber Ti84"), wie in
 seinen anderen Programmen (GeoLemminge, GeoDrum).
 Logo-Datei bytegleich von dort uebernommen (72x72,

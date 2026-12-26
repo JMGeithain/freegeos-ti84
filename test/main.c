@@ -1,5 +1,7 @@
-/* Pruefstand fuer Ti84 1.9: uebersetzt den Rechenkern
- * (Ti84/tlogic.goh) mit gcc und prueft Mathematik, Parser,
+/* Pruefstand fuer Ti84 1.9.2: uebersetzt den Rechenkern
+ * (Ti84/tlogic.goc, als eine Uebersetzungseinheit
+ * eingebunden, damit auch die static-Interna pruefbar
+ * bleiben) mit gcc und prueft Mathematik, Parser,
  * komplexe Zahlen, Listen, Statistik/Regression, Matrizen,
  * Verteilungen, Graphen-CALC, TVM, Einheiten, Periodensystem,
  * TI-Basic-Teilmenge und die Tasten-Geometrie bei kleiner und
@@ -20,7 +22,7 @@ typedef int Boolean;
 #define FALSE 0
 
 #include "../Ti84/tsoft.goh"
-#include "../Ti84/tlogic.goh"
+#include "../Ti84/tlogic.goc"
 
 static int fails, checks;
 
@@ -75,11 +77,11 @@ int main(void)
     NEAR(Ev("2pi"), 2 * M_PI, 1e-12, "2pi implizit");
     NEAR(Ev("3(4+1)"), 15, 1e-12, "3(4+1) implizit");
     NEAR(Ev("(1+2)(3+4)"), 21, 1e-12, "Klammer mal Klammer");
-    tiVar['X' - 'A'].re = 3;
+    tiVariables['X' - 'A'].re = 3;
     NEAR(Ev("2X"), 6, 1e-12, "2X implizit");
     NEAR(Ev("2X^2"), 18, 1e-12, "2X^2");
-    tiVar['A' - 'A'].re = 2;
-    tiVar['B' - 'A'].re = 5;
+    tiVariables['A' - 'A'].re = 2;
+    tiVariables['B' - 'A'].re = 5;
     NEAR(Ev("AB"), 10, 1e-12, "AB implizit");
     NEAR(Ev("3sin(pi/2)"), 3, 1e-12, "3sin implizit");
 
@@ -90,12 +92,12 @@ int main(void)
     NEAR(Ev("asin(0.5)"), M_PI / 6, 1e-12, "asin RAD");
     NEAR(Ev("acos(0.5)"), M_PI / 3, 1e-12, "acos RAD");
     NEAR(Ev("atan(1)"), M_PI / 4, 1e-12, "atan RAD");
-    tiDeg = 1;
+    tiDegreeMode = 1;
     NEAR(Ev("sin(30)"), 0.5, 1e-12, "sin DEG");
     NEAR(Ev("cos(60)"), 0.5, 1e-12, "cos DEG");
     NEAR(Ev("asin(0.5)"), 30, 1e-10, "asin DEG");
     NEAR(Ev("atan(1)"), 45, 1e-10, "atan DEG");
-    tiDeg = 0;
+    tiDegreeMode = 0;
     for (i = -20; i <= 20; i++) {
         NEAR(dsin(i * 0.37), sin(i * 0.37), 1e-12, "dsin gegen libm");
         NEAR(dcos(i * 0.53), cos(i * 0.53), 1e-12, "dcos gegen libm");
@@ -161,7 +163,7 @@ int main(void)
     NEAR(Ev("not(0)"), 1, 1e-12, "not");
 
     /* --- Komplexe Zahlen --- */
-    tiCplx = 1;
+    tiComplexMode = 1;
     r = EvalStatement("(1+2i)*(3+4i)", out, 80);
     CHECK(r == 0 && strcmp(out, "-5+10i") == 0, "komplex multiplizieren");
     r = EvalStatement("1/i", out, 80);
@@ -176,7 +178,7 @@ int main(void)
     CHECK(strcmp(out, "2i") == 0, "sqrt(-4) komplex");
     r = EvalStatement("(-8)^(1/3)", out, 80);
     CHECK(r == 0, "negative Basis gebrochener Exponent komplex");
-    tiCplx = 0;
+    tiComplexMode = 0;
     CHECK(EvErr("sqrt(-4)") == ERR_DOMAIN, "sqrt(-4) Real DOMAIN");
     CHECK(EvErr("1/0") == ERR_DIVZERO, "Division durch 0");
     CHECK(EvErr("ln(0)") == ERR_DOMAIN, "ln 0 DOMAIN");
@@ -188,7 +190,7 @@ int main(void)
     /* --- Variablen, STO, Ans, Formatierung --- */
     CalcReset();
     r = EvalStatement("5->A", out, 80);
-    CHECK(r == 0 && tiVar[0].re == 5, "STO Variable");
+    CHECK(r == 0 && tiVariables[0].re == 5, "STO Variable");
     NEAR(Ev("A^2"), 25, 1e-12, "Variable lesen");
     NEAR(Ev("Ans"), 5, 1e-12, "Ans");
     r = EvalStatement("1/3>Frac", out, 80);
@@ -199,19 +201,19 @@ int main(void)
     CHECK(strstr(out, "3d30'") != 0, ">DMS");
     FmtNum(12345678901.0, out);
     CHECK(strstr(out, "E10") != 0, "Sci bei grossen Zahlen");
-    tiFix = 2;
+    tiFixDecimals = 2;
     FmtNum(3.14159, out);
     CHECK(strcmp(out, "3.14") == 0, "Fix 2");
     FmtNum(3.0, out);
     CHECK(strcmp(out, "3.00") == 0, "Fix 2 Nullen");
-    tiFix = -1;
-    tiSci = 1;
+    tiFixDecimals = -1;
+    tiSciNotation = 1;
     FmtNum(12345.0, out);
     CHECK(strstr(out, "1.2345E4") != 0, "Sci-Modus");
-    tiSci = 2;
+    tiSciNotation = 2;
     FmtNum(12345.0, out);
     CHECK(strstr(out, "12.345E3") != 0, "Eng-Modus");
-    tiSci = 0;
+    tiSciNotation = 0;
     FmtNum(0.0000123, out);
     CHECK(strstr(out, "E-5") != 0, "kleine Zahl Sci");
     FmtNum(-0.5, out);
@@ -220,7 +222,7 @@ int main(void)
     /* --- Listen --- */
     CalcReset();
     r = EvalStatement("{1,2,3,4}->L1", out, 80);
-    CHECK(r == 1 && tiListLen[0] == 4, "Liste speichern");
+    CHECK(r == 1 && tiListLengths[0] == 4, "Liste speichern");
     NEAR(Ev("L1(3)"), 3, 1e-12, "Listenelement");
     NEAR(Ev("mean(L1)"), 2.5, 1e-12, "mean Liste");
     NEAR(Ev("median(L1)"), 2.5, 1e-12, "median Liste");
@@ -259,53 +261,53 @@ int main(void)
         NEAR(q3, 4.5, 1e-12, "Q3");
     }
     CHECK(LinReg(0, 1), "LinReg laeuft");
-    NEAR(tiRegA, 0.8, 1e-12, "LinReg a");
-    NEAR(tiRegB, 1.8, 1e-12, "LinReg b");
-    NEAR(tiRegR, 0.852802865, 1e-8, "LinReg r");
+    NEAR(tiRegressionA, 0.8, 1e-12, "LinReg a");
+    NEAR(tiRegressionB, 1.8, 1e-12, "LinReg b");
+    NEAR(tiRegressionR, 0.852802865, 1e-8, "LinReg r");
     EvalStatement("{1,2,3,4}->L1", out, 80);
     EvalStatement("{1,4,9,16}->L2", out, 80);
     CHECK(QuadReg(0, 1), "QuadReg laeuft");
-    NEAR(tiRegA, 1, 1e-9, "QuadReg a=1");
-    NEAR(tiRegB, 0, 1e-9, "QuadReg b=0");
-    NEAR(tiRegR, 1, 1e-9, "QuadReg R2=1");
+    NEAR(tiRegressionA, 1, 1e-9, "QuadReg a=1");
+    NEAR(tiRegressionB, 0, 1e-9, "QuadReg b=0");
+    NEAR(tiRegressionR, 1, 1e-9, "QuadReg R2=1");
     EvalStatement("{1,2,3}->L1", out, 80);
     EvalStatement("{2,4,8}->L2", out, 80);
     CHECK(TransReg(0, 1, 0), "ExpReg laeuft");
-    NEAR(tiRegA, 1, 1e-9, "ExpReg a=1");
-    NEAR(tiRegB, 2, 1e-9, "ExpReg b=2");
+    NEAR(tiRegressionA, 1, 1e-9, "ExpReg a=1");
+    NEAR(tiRegressionB, 2, 1e-9, "ExpReg b=2");
     EvalStatement("{1,2,4}->L1", out, 80);
     EvalStatement("{1,4,16}->L2", out, 80);
     CHECK(TransReg(0, 1, 1), "PwrReg laeuft");
-    NEAR(tiRegB, 2, 1e-9, "PwrReg Exponent 2");
+    NEAR(tiRegressionB, 2, 1e-9, "PwrReg Exponent 2");
 
     /* --- Matrizen --- */
     CalcReset();
-    tiMat[0][0][0] = 1; tiMat[0][0][1] = 2;
-    tiMat[0][1][0] = 3; tiMat[0][1][1] = 4;
-    tiMat[1][0][0] = 5; tiMat[1][0][1] = 6;
-    tiMat[1][1][0] = 7; tiMat[1][1][1] = 8;
+    tiMatrices[0][0][0] = 1; tiMatrices[0][0][1] = 2;
+    tiMatrices[0][1][0] = 3; tiMatrices[0][1][1] = 4;
+    tiMatrices[1][0][0] = 5; tiMatrices[1][0][1] = 6;
+    tiMatrices[1][1][0] = 7; tiMatrices[1][1][1] = 8;
     NEAR(Ev("det([A])"), -2, 1e-12, "det [A]");
     NEAR(Ev("[A](2,1)"), 3, 1e-12, "Matrix-Element");
     r = EvalStatement("[A]+[B]", out, 80);
-    CHECK(r == 2 && tiResMat[0][0] == 6 && tiResMat[1][1] == 12,
+    CHECK(r == 2 && tiResultMatrix[0][0] == 6 && tiResultMatrix[1][1] == 12,
           "Matrix Addition");
     r = EvalStatement("[A]*[B]", out, 80);
-    CHECK(r == 2 && tiResMat[0][0] == 19 && tiResMat[1][1] == 50,
+    CHECK(r == 2 && tiResultMatrix[0][0] == 19 && tiResultMatrix[1][1] == 50,
           "Matrix Multiplikation");
     r = EvalStatement("[A]^-1", out, 80);
     CHECK(r == 2, "Matrix Inverse laeuft");
-    NEAR(tiResMat[0][0], -2, 1e-12, "Inverse [0][0]");
-    NEAR(tiResMat[0][1], 1, 1e-12, "Inverse [0][1]");
-    NEAR(tiResMat[1][0], 1.5, 1e-12, "Inverse [1][0]");
-    NEAR(tiResMat[1][1], -0.5, 1e-12, "Inverse [1][1]");
+    NEAR(tiResultMatrix[0][0], -2, 1e-12, "Inverse [0][0]");
+    NEAR(tiResultMatrix[0][1], 1, 1e-12, "Inverse [0][1]");
+    NEAR(tiResultMatrix[1][0], 1.5, 1e-12, "Inverse [1][0]");
+    NEAR(tiResultMatrix[1][1], -0.5, 1e-12, "Inverse [1][1]");
     r = EvalStatement("[A]^T", out, 80);
-    CHECK(r == 2 && tiResMat[0][1] == 3, "Transponierte");
+    CHECK(r == 2 && tiResultMatrix[0][1] == 3, "Transponierte");
     r = EvalStatement("rref([A])", out, 80);
-    CHECK(r == 2 && fabs(tiResMat[0][0] - 1) < 1e-12
-          && fabs(tiResMat[1][1] - 1) < 1e-12
-          && fabs(tiResMat[0][1]) < 1e-12, "rref Einheitsmatrix");
+    CHECK(r == 2 && fabs(tiResultMatrix[0][0] - 1) < 1e-12
+          && fabs(tiResultMatrix[1][1] - 1) < 1e-12
+          && fabs(tiResultMatrix[0][1]) < 1e-12, "rref Einheitsmatrix");
     r = EvalStatement("2*[A]", out, 80);
-    CHECK(r == 2 && tiResMat[1][1] == 8, "Skalar mal Matrix");
+    CHECK(r == 2 && tiResultMatrix[1][1] == 8, "Skalar mal Matrix");
 
     /* --- Verteilungen (Tabellenwerte) --- */
     NEAR(Ev("normalcdf(-1,1)"), 0.682689492, 5e-7, "normalcdf +-1");
@@ -325,8 +327,8 @@ int main(void)
 
     /* --- Graphen-CALC --- */
     CalcReset();
-    scopy(tiY[0], "X^2-4", EXPRMAX);
-    scopy(tiY[1], "X+2", EXPRMAX);
+    scopy(tiYFunctions[0], "X^2-4", EXPRMAX);
+    scopy(tiYFunctions[1], "X+2", EXPRMAX);
     CHECK(GraphZero(0, 1, &x), "GraphZero findet");
     NEAR(x, 2, 1e-9, "GraphZero x=2");
     CHECK(GraphZero(0, -5, &x), "GraphZero links");
@@ -334,11 +336,11 @@ int main(void)
     CHECK(GraphExtremum(0, 0, &x, &y), "Minimum findet");
     NEAR(x, 0, 1e-6, "Minimum x=0");
     NEAR(y, -4, 1e-9, "Minimum y=-4");
-    scopy(tiY[0], "-X^2+9", EXPRMAX);
+    scopy(tiYFunctions[0], "-X^2+9", EXPRMAX);
     CHECK(GraphExtremum(0, 1, &x, &y), "Maximum findet");
     NEAR(y, 9, 1e-9, "Maximum y=9");
-    scopy(tiY[0], "X^2", EXPRMAX);
-    scopy(tiY[1], "2X+3", EXPRMAX);
+    scopy(tiYFunctions[0], "X^2", EXPRMAX);
+    scopy(tiYFunctions[1], "2X+3", EXPRMAX);
     CHECK(GraphIntersect(0, 1, 2, &x, &y), "Intersect findet");
     NEAR(x, 3, 1e-9, "Intersect x=3");
     NEAR(y, 9, 1e-9, "Intersect y=9");
@@ -354,26 +356,26 @@ int main(void)
 
     /* --- Winkel-Umrechnungen --- */
     NEAR(Ev("R>Pr(3,4)"), 5, 1e-12, "R>Pr");
-    tiDeg = 1;
+    tiDegreeMode = 1;
     NEAR(Ev("R>Ptheta(1,1)"), 45, 1e-10, "R>Ptheta DEG");
     NEAR(Ev("P>Rx(2,60)"), 1, 1e-12, "P>Rx DEG");
     NEAR(Ev("P>Ry(2,30)"), 1, 1e-12, "P>Ry DEG");
-    tiDeg = 0;
+    tiDegreeMode = 0;
 
     /* --- TVM --- */
-    tiTvm[0] = 360; tiTvm[1] = 6; tiTvm[2] = 200000;
-    tiTvm[3] = 0; tiTvm[4] = 0;
+    tiTvmValues[0] = 360; tiTvmValues[1] = 6; tiTvmValues[2] = 200000;
+    tiTvmValues[3] = 0; tiTvmValues[4] = 0;
     /* Achtung: I% ist hier der Periodenzins; 6% Jahreszins
      * waeren 0.5% je Monat. Test mit Monatszins 0.5: */
-    tiTvm[1] = 0.5;
+    tiTvmValues[1] = 0.5;
     CHECK(TvmSolve(3), "TVM PMT loesen");
-    NEAR(tiTvm[3], -1199.101, 0.01, "TVM Rate Hauskredit");
+    NEAR(tiTvmValues[3], -1199.101, 0.01, "TVM Rate Hauskredit");
     CHECK(TvmSolve(4), "TVM FV loesen");
-    NEAR(tiTvm[4], 0, 0.01, "TVM FV wieder 0");
-    tiTvm[4] = 10000; tiTvm[2] = 0; tiTvm[3] = -100;
-    tiTvm[1] = 0;
+    NEAR(tiTvmValues[4], 0, 0.01, "TVM FV wieder 0");
+    tiTvmValues[4] = 10000; tiTvmValues[2] = 0; tiTvmValues[3] = -100;
+    tiTvmValues[1] = 0;
     CHECK(TvmSolve(0), "TVM N loesen");
-    NEAR(tiTvm[0], 100, 1e-6, "TVM N=100 ohne Zins");
+    NEAR(tiTvmValues[0], 100, 1e-6, "TVM N=100 ohne Zins");
 
     /* --- Einheiten und Periodensystem --- */
     NEAR(UnitConvert(0, 2, 3, 1000), 1, 1e-12, "m nach km");
@@ -382,46 +384,46 @@ int main(void)
     NEAR(TempConvert(0, 1, 100), 212, 1e-12, "C nach F");
     NEAR(TempConvert(1, 0, 32), 0, 1e-12, "F nach C");
     NEAR(TempConvert(0, 2, 0), 273.15, 1e-12, "C nach K");
-    CHECK(strcmp(elemSym[25], "Fe") == 0, "Element 26 Eisen");
-    CHECK(strcmp(elemSym[0], "H") == 0, "Element 1 Wasserstoff");
-    CHECK(strcmp(elemSym[117], "Og") == 0, "Element 118 Oganesson");
-    NEAR(elemMass[25], 55.845, 1e-12, "Atommasse Eisen");
+    CHECK(strcmp(elementSymbols[25], "Fe") == 0, "Element 26 Eisen");
+    CHECK(strcmp(elementSymbols[0], "H") == 0, "Element 1 Wasserstoff");
+    CHECK(strcmp(elementSymbols[117], "Og") == 0, "Element 118 Oganesson");
+    NEAR(elementMasses[25], 55.845, 1e-12, "Atommasse Eisen");
 
     /* --- TI-Basic-Teilmenge --- */
     CalcReset();
-    scopy(tiProg[0][0], "Disp \"HALLO\"", 64);
-    scopy(tiProg[0][1], "0->S", 64);
-    scopy(tiProg[0][2], "For(I,1,5)", 64);
-    scopy(tiProg[0][3], "S+I->S", 64);
-    scopy(tiProg[0][4], "End", 64);
-    scopy(tiProg[0][5], "Disp S", 64);
+    scopy(tiPrograms[0][0], "Disp \"HALLO\"", 64);
+    scopy(tiPrograms[0][1], "0->S", 64);
+    scopy(tiPrograms[0][2], "For(I,1,5)", 64);
+    scopy(tiPrograms[0][3], "S+I->S", 64);
+    scopy(tiPrograms[0][4], "End", 64);
+    scopy(tiPrograms[0][5], "Disp S", 64);
     r = RunProgram(0);
     CHECK(r == 0, "Programm laeuft");
-    CHECK(prgmOutN >= 2 && strcmp(prgmOut[0], "HALLO") == 0,
+    CHECK(programOutputCount >= 2 && strcmp(programOutput[0], "HALLO") == 0,
           "Disp Text");
-    CHECK(strcmp(prgmOut[1], "15") == 0, "For-Schleife Summe 15");
+    CHECK(strcmp(programOutput[1], "15") == 0, "For-Schleife Summe 15");
     /* If/Then/Else */
-    for (i = 0; i < PROGLINES; i++) tiProg[1][i][0] = 0;
-    scopy(tiProg[1][0], "5->A", 64);
-    scopy(tiProg[1][1], "If A>3", 64);
-    scopy(tiProg[1][2], "Then", 64);
-    scopy(tiProg[1][3], "Disp \"GROSS\"", 64);
-    scopy(tiProg[1][4], "Else", 64);
-    scopy(tiProg[1][5], "Disp \"KLEIN\"", 64);
-    scopy(tiProg[1][6], "End", 64);
+    for (i = 0; i < PROGLINES; i++) tiPrograms[1][i][0] = 0;
+    scopy(tiPrograms[1][0], "5->A", 64);
+    scopy(tiPrograms[1][1], "If A>3", 64);
+    scopy(tiPrograms[1][2], "Then", 64);
+    scopy(tiPrograms[1][3], "Disp \"GROSS\"", 64);
+    scopy(tiPrograms[1][4], "Else", 64);
+    scopy(tiPrograms[1][5], "Disp \"KLEIN\"", 64);
+    scopy(tiPrograms[1][6], "End", 64);
     r = RunProgram(1);
-    CHECK(r == 0 && prgmOutN == 1
-          && strcmp(prgmOut[0], "GROSS") == 0, "If Then Else");
+    CHECK(r == 0 && programOutputCount == 1
+          && strcmp(programOutput[0], "GROSS") == 0, "If Then Else");
     /* While und Goto */
-    for (i = 0; i < PROGLINES; i++) tiProg[2][i][0] = 0;
-    scopy(tiProg[2][0], "1->I", 64);
-    scopy(tiProg[2][1], "Lbl A", 64);
-    scopy(tiProg[2][2], "I*2->I", 64);
-    scopy(tiProg[2][3], "If I<10", 64);
-    scopy(tiProg[2][4], "Goto A", 64);
-    scopy(tiProg[2][5], "Disp I", 64);
+    for (i = 0; i < PROGLINES; i++) tiPrograms[2][i][0] = 0;
+    scopy(tiPrograms[2][0], "1->I", 64);
+    scopy(tiPrograms[2][1], "Lbl A", 64);
+    scopy(tiPrograms[2][2], "I*2->I", 64);
+    scopy(tiPrograms[2][3], "If I<10", 64);
+    scopy(tiPrograms[2][4], "Goto A", 64);
+    scopy(tiPrograms[2][5], "Disp I", 64);
     r = RunProgram(2);
-    CHECK(r == 0 && strcmp(prgmOut[0], "16") == 0, "Lbl/Goto");
+    CHECK(r == 0 && strcmp(programOutput[0], "16") == 0, "Lbl/Goto");
 
     /* --- Tastenlayout und Geometrie --- */
     CHECK(NKEYS == 50, "50 Tasten wie Original");
@@ -777,20 +779,20 @@ int main(void)
     NEAR(Ev("1213+456"), 1669, 1e-9, "1213+456=1669");
     NEAR(Ev("1234+456"), 1690, 1e-9, "1234+456=1690");
     /* Unvollstaendige Y-Funktionen: nur Fehler, nie Absturz */
-    EvErr("sin(2"); CHECK(calcErr == ERR_SYNTAX, "sin(2 Syntax");
-    EvErr("cos(8"); CHECK(calcErr == ERR_SYNTAX, "cos(8 Syntax");
-    EvErr("sin(");  CHECK(calcErr == ERR_SYNTAX, "sin( Syntax");
-    EvErr("");      CHECK(calcErr != ERR_NONE, "leer Fehler");
-    EvErr("<");     CHECK(calcErr == ERR_SYNTAX, "nur < Syntax");
-    EvErr("<sin(2"); CHECK(calcErr == ERR_SYNTAX, "<sin(2 Syntax");
-    EvErr("<cos(8"); CHECK(calcErr == ERR_SYNTAX, "<cos(8 Syntax");
+    EvErr("sin(2"); CHECK(calcError == ERR_SYNTAX, "sin(2 Syntax");
+    EvErr("cos(8"); CHECK(calcError == ERR_SYNTAX, "cos(8 Syntax");
+    EvErr("sin(");  CHECK(calcError == ERR_SYNTAX, "sin( Syntax");
+    EvErr("");      CHECK(calcError != ERR_NONE, "leer Fehler");
+    EvErr("<");     CHECK(calcError == ERR_SYNTAX, "nur < Syntax");
+    EvErr("<sin(2"); CHECK(calcError == ERR_SYNTAX, "<sin(2 Syntax");
+    EvErr("<cos(8"); CHECK(calcError == ERR_SYNTAX, "<cos(8 Syntax");
     /* Jede Praefix-Laenge eines laengeren Ausdrucks darf
      * nur einen Wert oder einen Fehler liefern. */
     {
         const char *full = "sin(2X)+cos(8X)-sqrt(4)/min(3,7)";
         char buf[64];
         int len = slen(full), k, j;
-        tiVar['X' - 'A'].re = 0.5;
+        tiVariables['X' - 'A'].re = 0.5;
         for (k = 0; k <= len; k++) {
             for (j = 0; j < k; j++) buf[j] = full[j];
             buf[k] = 0;
@@ -802,28 +804,28 @@ int main(void)
         }
     }
     /* Funktionen ohne/zu wenige Argumente (lasen uninit.) */
-    EvErr("sin()"); CHECK(calcErr == ERR_SYNTAX, "sin() Syntax");
-    EvErr("cos()"); CHECK(calcErr == ERR_SYNTAX, "cos() Syntax");
-    EvErr("sqrt()"); CHECK(calcErr == ERR_SYNTAX, "sqrt() Syntax");
+    EvErr("sin()"); CHECK(calcError == ERR_SYNTAX, "sin() Syntax");
+    EvErr("cos()"); CHECK(calcError == ERR_SYNTAX, "cos() Syntax");
+    EvErr("sqrt()"); CHECK(calcError == ERR_SYNTAX, "sqrt() Syntax");
     NEAR(Ev("min(5)"), 5, 1e-9, "min(5)=5");
     NEAR(Ev("max(5)"), 5, 1e-9, "max(5)=5");
     NEAR(Ev("lcm(5)"), 5, 1e-9, "lcm(5)=5");
     NEAR(Ev("gcd(5)"), 5, 1e-9, "gcd(5)=5");
-    EvErr("mod(5)"); CHECK(calcErr == ERR_SYNTAX, "mod(5) Syntax");
-    EvErr("normalcdf(1)"); CHECK(calcErr == ERR_SYNTAX, "normalcdf(1)");
-    EvErr("tcdf(1,2)"); CHECK(calcErr == ERR_SYNTAX, "tcdf(1,2)");
-    EvErr("logBASE(8)"); CHECK(calcErr == ERR_SYNTAX, "logBASE(8)");
+    EvErr("mod(5)"); CHECK(calcError == ERR_SYNTAX, "mod(5) Syntax");
+    EvErr("normalcdf(1)"); CHECK(calcError == ERR_SYNTAX, "normalcdf(1)");
+    EvErr("tcdf(1,2)"); CHECK(calcError == ERR_SYNTAX, "tcdf(1,2)");
+    EvErr("logBASE(8)"); CHECK(calcError == ERR_SYNTAX, "logBASE(8)");
     /* Selbstbezug der Y-Funktionen darf nicht rekursieren */
     {
-        scopy(tiY[0], "Y1", EXPRMAX); tiYOn[0] = 1;
+        scopy(tiYFunctions[0], "Y1", EXPRMAX); tiYFunctionOn[0] = 1;
         EvalYAt(0, 1);
-        CHECK(calcErr == ERR_UNDEF, "Y1=Y1 undef");
-        scopy(tiY[0], "Y2", EXPRMAX);
-        scopy(tiY[1], "Y1", EXPRMAX); tiYOn[1] = 1;
+        CHECK(calcError == ERR_UNDEF, "Y1=Y1 undef");
+        scopy(tiYFunctions[0], "Y2", EXPRMAX);
+        scopy(tiYFunctions[1], "Y1", EXPRMAX); tiYFunctionOn[1] = 1;
         EvalYAt(0, 1);
-        CHECK(calcErr == ERR_UNDEF, "Y1<->Y2 undef");
-        tiY[0][0] = 0; tiY[1][0] = 0;
-        tiYOn[0] = 1; tiYOn[1] = 1;
+        CHECK(calcError == ERR_UNDEF, "Y1<->Y2 undef");
+        tiYFunctions[0][0] = 0; tiYFunctions[1][0] = 0;
+        tiYFunctionOn[0] = 1; tiYFunctionOn[1] = 1;
     }
     /* Tiefe Schachtelung: definierter Fehler statt Stapel */
     {
@@ -834,13 +836,13 @@ int main(void)
         sappend(buf, "1", 256);
         for (k = 0; k < 30; k++) sappend(buf, ")", 256);
         EvErr(buf);
-        CHECK(calcErr == ERR_MEMORY, "30x sin( Memory");
+        CHECK(calcError == ERR_MEMORY, "30x sin( Memory");
         EvErr("sin(sin(sin(1)))");
-        CHECK(calcErr == ERR_NONE, "3x sin laeuft");
+        CHECK(calcError == ERR_NONE, "3x sin laeuft");
     }
     /* Ueberlauf: Fehler statt Endlosschleife in FmtNum */
     EvErr("10^308*10");
-    CHECK(calcErr == ERR_OVERFLOW, "Ueberlauf Overflow");
+    CHECK(calcError == ERR_OVERFLOW, "Ueberlauf Overflow");
     {
         char buf[40];
         FmtNum(1e308 * 10, buf);
@@ -849,22 +851,22 @@ int main(void)
     /* Y-Validierung fuer GRAPH/TABLE/TRACE */
     {
         int err = ERR_NONE;
-        scopy(tiY[0], "sin(2", EXPRMAX); tiYOn[0] = 1;
+        scopy(tiYFunctions[0], "sin(2", EXPRMAX); tiYFunctionOn[0] = 1;
         CHECK(ValidateYFunc(0) == ERR_SYNTAX, "Validate sin(2");
         CHECK(FirstBadYFunc(&err) == 0 && err == ERR_SYNTAX,
               "FirstBad sin(2");
-        scopy(tiY[0], "sin(2X)", EXPRMAX);
-        scopy(tiY[1], "cos(8", EXPRMAX); tiYOn[1] = 1;
+        scopy(tiYFunctions[0], "sin(2X)", EXPRMAX);
+        scopy(tiYFunctions[1], "cos(8", EXPRMAX); tiYFunctionOn[1] = 1;
         CHECK(FirstBadYFunc(&err) == 1, "FirstBad cos(8 an Y2");
-        scopy(tiY[1], "cos(8X)", EXPRMAX);
+        scopy(tiYFunctions[1], "cos(8X)", EXPRMAX);
         CHECK(FirstBadYFunc(&err) == -1, "sin/cos gueltig");
-        scopy(tiY[0], "1/X", EXPRMAX);
+        scopy(tiYFunctions[0], "1/X", EXPRMAX);
         CHECK(ValidateYFunc(0) == ERR_NONE, "1/X trotz Luecke ok");
-        scopy(tiY[0], "sqrt(X)", EXPRMAX);
+        scopy(tiYFunctions[0], "sqrt(X)", EXPRMAX);
         CHECK(ValidateYFunc(0) == ERR_NONE, "sqrt(X) trotz Domain ok");
-        scopy(tiY[0], "<sin(2", EXPRMAX);
+        scopy(tiYFunctions[0], "<sin(2", EXPRMAX);
         CHECK(ValidateYFunc(0) == ERR_SYNTAX, "Validate <sin(2");
-        tiY[0][0] = 0; tiY[1][0] = 0;
+        tiYFunctions[0][0] = 0; tiYFunctions[1][0] = 0;
         CHECK(FirstBadYFunc(&err) == -1, "leere Y ok");
     }
     /* Fenster-Pruefung */
@@ -874,7 +876,7 @@ int main(void)
     CHECK(!TiWindowValid(10, -10, 1, -10, 10, 1), "Fenster umgedreht");
     /* randBin-Deckel */
     EvErr("randBin(1000000000,0.5)");
-    CHECK(calcErr == ERR_DOMAIN, "randBin riesig Domain");
+    CHECK(calcError == ERR_DOMAIN, "randBin riesig Domain");
     /* ENTER-Trefferflaeche in drei Fenstergrössen */
     {
         static const int sizes[3][2] = {
@@ -914,8 +916,8 @@ int main(void)
             for (fix = 0; fix < 4; fix++)
                 for (deg = 0; deg <= 1; deg++)
                     for (cplx = 0; cplx <= 2; cplx++) {
-                        tiSci = sci; tiFix = fixes[fix];
-                        tiDeg = deg; tiCplx = cplx;
+                        tiSciNotation = sci; tiFixDecimals = fixes[fix];
+                        tiDegreeMode = deg; tiComplexMode = cplx;
                         NEAR(Ev("1+1"), 2, 1e-12, "1+1 alle Modi");
                         NEAR(Ev("0"), 0, 1e-12, "0 alle Modi");
                         NEAR(Ev("1234"), 1234, 1e-9,
@@ -929,31 +931,31 @@ int main(void)
                         CHECK(!seq_(buf, "ERR:OVERFLOW"),
                               "FmtNum 1690 kein Overflow");
                     }
-        tiSci = 0; tiFix = -1; tiDeg = 0; tiCplx = 0;
+        tiSciNotation = 0; tiFixDecimals = -1; tiDegreeMode = 0; tiComplexMode = 0;
         /* Formatierung von 1690 in Normal/Sci/Eng/Fix */
         FmtNum(1690, buf);
         CHECK(seq_(buf, "1690"), "FmtNum 1690 normal");
-        tiSci = 1; FmtNum(1690, buf);
+        tiSciNotation = 1; FmtNum(1690, buf);
         CHECK(seq_(buf, "1.69E3"), "FmtNum 1690 sci");
-        tiSci = 2; FmtNum(1690, buf);
+        tiSciNotation = 2; FmtNum(1690, buf);
         CHECK(seq_(buf, "1.69E3"), "FmtNum 1690 eng");
-        tiSci = 0; tiFix = 0; FmtNum(1690, buf);
+        tiSciNotation = 0; tiFixDecimals = 0; FmtNum(1690, buf);
         CHECK(seq_(buf, "1690"), "FmtNum 1690 fix0");
-        tiFix = 2; FmtNum(1690, buf);
+        tiFixDecimals = 2; FmtNum(1690, buf);
         CHECK(seq_(buf, "1690.00"), "FmtNum 1690 fix2");
-        tiFix = -1;
+        tiFixDecimals = -1;
         /* Vergifteter Zustand: Ans/Variablen nicht endlich,
          * Modus-Werte ausserhalb, Fenster umgedreht, Y1/Y2
          * unvollstaendig aus dem KR-07-Test. Die einfache
          * Rechnung muss trotzdem 1690 geben. */
-        tiAns.re = 1e308 * 10; tiAns.im = tiAns.re - tiAns.re;
-        tiVar[0].re = tiAns.im; tiVar[0].im = 1e308 * 10;
-        tiFix = 99; tiSci = 77; tiCplx = 55; tiDeg = 42;
-        tiFuncMode = 99;
-        tiXmin = 10; tiXmax = -10; tiYmin = 5; tiYmax = -5;
-        tiXscl = 0; tiYscl = 0;
-        scopy(tiY[0], "sin(2", EXPRMAX); tiYOn[0] = 1;
-        scopy(tiY[1], "cos(8", EXPRMAX); tiYOn[1] = 1;
+        tiAnswer.re = 1e308 * 10; tiAnswer.im = tiAnswer.re - tiAnswer.re;
+        tiVariables[0].re = tiAnswer.im; tiVariables[0].im = 1e308 * 10;
+        tiFixDecimals = 99; tiSciNotation = 77; tiComplexMode = 55; tiDegreeMode = 42;
+        tiFunctionMode = 99;
+        tiXMin = 10; tiXMax = -10; tiYMin = 5; tiYMax = -5;
+        tiXScale = 0; tiYScale = 0;
+        scopy(tiYFunctions[0], "sin(2", EXPRMAX); tiYFunctionOn[0] = 1;
+        scopy(tiYFunctions[1], "cos(8", EXPRMAX); tiYFunctionOn[1] = 1;
         r = EvalStatement("1+1", out, 80);
         CHECK(r == 0 && seq_(out, "2"),
               "1+1 trotz vergiftetem Zustand");
@@ -972,14 +974,14 @@ int main(void)
         r = EvalStatement("1213+456", out, 80);
         CHECK(r == 0 && seq_(out, "1669"),
               "1213+456 trotz vergiftetem Zustand");
-        CHECK(tiAns.re == 1669, "Ans nur bei Erfolg gesetzt");
+        CHECK(tiAnswer.re == 1669, "Ans nur bei Erfolg gesetzt");
         /* Fehler laesst Ans unveraendert */
         r = EvalStatement("1/0", out, 80);
-        CHECK(r < 0 && calcErr == ERR_DIVZERO && tiAns.re == 1669,
+        CHECK(r < 0 && calcError == ERR_DIVZERO && tiAnswer.re == 1669,
               "Ans bei Fehler unveraendert");
-        tiY[0][0] = 0; tiY[1][0] = 0;
+        tiYFunctions[0][0] = 0; tiYFunctions[1][0] = 0;
         CalcReset();
-        scopy(tiY[0], "X^2-4", EXPRMAX);
+        scopy(tiYFunctions[0], "X^2-4", EXPRMAX);
         /* dfinite/doverflow ohne grosse Konstante */
         CHECK(dfinite(1690) && !doverflow(1690), "1690 endlich");
         CHECK(dfinite(0) && !doverflow(0), "0 endlich");
@@ -1054,25 +1056,25 @@ int main(void)
         CHECK(Ev("10000000000") == 1e10, "Parser 1E10 Stellen");
         /* Home-Weg komplett: Text, Ans, Anzeige */
         r = EvalStatement("1+1", out, 80);
-        CHECK(r == 0 && seq_(out, "2") && tiAns.re == 2,
+        CHECK(r == 0 && seq_(out, "2") && tiAnswer.re == 2,
               "Home 1+1 Text und Ans");
         r = EvalStatement("2", out, 80);
-        CHECK(r == 0 && seq_(out, "2") && tiAns.re == 2,
+        CHECK(r == 0 && seq_(out, "2") && tiAnswer.re == 2,
               "Home nur 2");
         r = EvalStatement("Ans", out, 80);
         CHECK(r == 0 && seq_(out, "2"), "Home Ans");
         /* FmtNum-Ganzzahlpfad in Normal/Fix */
-        tiSci = 0; tiFix = -1; FmtNum(2, out);
+        tiSciNotation = 0; tiFixDecimals = -1; FmtNum(2, out);
         CHECK(seq_(out, "2"), "FmtNum 2 ganzzahlig");
-        tiFix = 2; FmtNum(2, out);
+        tiFixDecimals = 2; FmtNum(2, out);
         CHECK(seq_(out, "2.00"), "FmtNum 2 fix2 ganzzahlig");
         FmtNum(-3, out);
         CHECK(seq_(out, "-3.00"), "FmtNum -3 fix2 ganzzahlig");
-        tiFix = -1;
+        tiFixDecimals = -1;
         /* Sanitize laesst gueltiges Ans stehen */
-        tiAns.re = 2; tiAns.im = 0; tiFix = 99; tiSci = 77;
+        tiAnswer.re = 2; tiAnswer.im = 0; tiFixDecimals = 99; tiSciNotation = 77;
         CalcSanitize();
-        CHECK(tiAns.re == 2 && tiFix == -1 && tiSci == 0,
+        CHECK(tiAnswer.re == 2 && tiFixDecimals == -1 && tiSciNotation == 0,
               "Sanitize behaelt gueltiges Ans");
         CalcReset();
     }
@@ -1089,6 +1091,97 @@ int main(void)
           "Uebergang gleiche Groesse");
     CHECK(TiTransitionOffset(801, 350) == 225,
           "Uebergang ungerade Differenz");
+
+    /* --- Schneller Vollbild-Wechsel 1.9.2 ---
+     * Uebergang: Nur die Streifen um die alte Szene
+     * werden gefuellt, nicht mehr die ganze Flaeche
+     * unter ihr. Hintergrund: Nur die sichtbaren Reste
+     * um Gehaeuse/Tafeln, Eckenquadrate der Rundungen
+     * eingeschlossen, Mittelpunkte ausgeschlossen. */
+    {
+        TiRect rc[32];
+        int n, a, b;
+        sdword area;
+        /* Wachsen 350x510 -> 640x480: alte Szene deckt
+         * 350x480 in der Mitte ab, Rest sind zwei
+         * Seitenstreifen von je 145x480. */
+        n = TiTransitionFillRects(640, 480, 350, 510, rc);
+        area = 0;
+        for (a = 0; a < n; a++) area += TiRectArea(&rc[a]);
+        CHECK(n == 2 && area == 2 * 145 * 480,
+              "Uebergang wachsen nur Seitenstreifen");
+        /* Schrumpfen 640x480 -> 350x510: oben/unten je
+         * 350x15, weil die alte Szene flacher ist. */
+        n = TiTransitionFillRects(350, 510, 640, 480, rc);
+        area = 0;
+        for (a = 0; a < n; a++) area += TiRectArea(&rc[a]);
+        CHECK(n == 2 && area == 2 * 350 * 15,
+              "Uebergang schrumpfen nur Randstreifen");
+        /* Alte Szene groesser in beiden Richtungen: gar
+         * keine Fuellung noetig. */
+        n = TiTransitionFillRects(350, 510, 640, 600, rc);
+        CHECK(n == 0, "Uebergang alte Szene deckt alles");
+        /* Hintergrund Vollbild und Fenster: Flaeche klein
+         * gegenueber dem Fenster, Rechtecke im Fenster
+         * und paarweise ohne Ueberlappung. */
+        for (b = 0; b < 2; b++) {
+            sword W = b ? 350 : 640;
+            sword H = b ? 510 : 480;
+            int ok = 1;
+            n = TiBackgroundRects(W, H, rc, 32);
+            area = 0;
+            for (a = 0; a < n; a++) {
+                int c;
+                area += TiRectArea(&rc[a]);
+                if (rc[a].l < 0 || rc[a].t < 0
+                    || rc[a].r > W || rc[a].b > H
+                    || rc[a].r <= rc[a].l
+                    || rc[a].b <= rc[a].t)
+                    ok = 0;
+                for (c = a + 1; c < n; c++)
+                    if (rc[a].l < rc[c].r && rc[c].l < rc[a].r
+                        && rc[a].t < rc[c].b && rc[c].t < rc[a].b)
+                        ok = 0;
+            }
+            CHECK(n > 0 && ok && area > 0
+                  && area < (sdword) W * H / 6,
+                  b ? "Hintergrund Fenster nur Reste"
+                    : "Hintergrund Vollbild nur Reste");
+            printf("  Hintergrund %dx%d: %d Rechtecke, "
+                   "%ld von %ld Punkten\n",
+                   W, H, n, (long) area, (long) W * H);
+        }
+        /* Ecken der Rundungen gehoeren zum Hintergrund,
+         * Gehaeuse-/Tafelmitte nicht (640x480). */
+        n = TiBackgroundRects(640, 480, rc, 32);
+        {
+            static const sword pts[5][2] = {
+                { 0, 0 }, { 639, 479 }, { 176, 4 },
+                { 8, 8 }, { 631, 471 }
+            };
+            int ok = 1;
+            for (a = 0; a < 5; a++) {
+                int found = 0;
+                for (b = 0; b < n; b++)
+                    if (pts[a][0] >= rc[b].l
+                        && pts[a][0] < rc[b].r
+                        && pts[a][1] >= rc[b].t
+                        && pts[a][1] < rc[b].b)
+                        found = 1;
+                if (!found) ok = 0;
+            }
+            for (b = 0; b < n; b++)
+                if ((320 >= rc[b].l && 320 < rc[b].r
+                     && 240 >= rc[b].t && 240 < rc[b].b)
+                    || (88 >= rc[b].l && 88 < rc[b].r
+                        && 240 >= rc[b].t && 240 < rc[b].b))
+                    ok = 0;
+            CHECK(ok, "Hintergrund Ecken ja, Mitten nein");
+        }
+        /* Zu kleines out: -1 statt Loch im Bild. */
+        CHECK(TiBackgroundRects(640, 480, rc, 1) == -1,
+              "Hintergrund Rueckfall bei kleinem Puffer");
+    }
 
     printf("%d Pruefungen, %d Fehler\n", checks, fails);
     return fails;

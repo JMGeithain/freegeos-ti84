@@ -1,6 +1,38 @@
 /***********************************************************************
  *
- *  PROJEKT:   Ti84 1.9 fuer FreeGEOS
+ *  PROJEKT:   Ti84 1.9.2 fuer FreeGEOS
+ *
+ *  Neu in 1.9.2 (Johannes' Rueckmeldung zu 1.9.1,
+ *  26.12.2026): IZL und Ti84 gehen gut, aber der
+ *  Wechsel auf Vollbild ist relativ langsam. Ursache
+ *  im Resize-Pfad: Jeder Groessenwechsel verwarf die
+ *  alte Szene, legte eine neue 24-Bit-HugeBitmap an,
+ *  fuellte zweimal die ganze Flaeche (Uebergang und
+ *  Hintergrund, obwohl Gehaeuse/Tafeln fast alles
+ *  uebermalen), malte alle 50 Tasten samt mindestens
+ *  162 Schriftmessungen neu und blitterte die volle
+ *  Flaeche zweimal (zusaetzliches MSG_TI_REDRAW).
+ *  Jetzt bleiben beide Szenen (Fenster und Vollbild)
+ *  in zwei Cache-Plaetzen stehen: Hin- und Zurueck-
+ *  schalten ohne Eingabe dazwischen ist nur noch ein
+ *  Blit, eine Zustands-Nummer (sSceneGen) verhindert
+ *  veraltete Wiederverwendung nach jeder Eingabe.
+ *  Gefuellt werden nur noch die sichtbaren Reste um
+ *  Uebergangsbild, Gehaeuse und Tafeln
+ *  (TiTransitionFillRects/TiBackgroundRects im Kern),
+ *  Tasten-Schriftbreiten stehen in einem kleinen
+ *  Breiten-Cache, und das doppelte Neuzeichnen beim
+ *  Resize entfaellt. Bild und Verhalten sonst gleich,
+ *  keine Wurzel-/Trig-Rechnung in Startpfaden.
+ *  Version "RAD 1.9.2" im LCD.
+ *
+ *  Neu in 1.9.1 (Musterumbau, 26.12.2026): Der
+ *  Rechenkern ist eine eigene Uebersetzungseinheit
+ *  (tlogic.goc), tlogic.goh ist nur noch seine
+ *  Schnittstelle; kryptische Zustandsnamen sind
+ *  sprechend umbenannt. Verhalten unveraendert,
+ *  Version "RAD 1.9.1" im LCD. Alle @method-Eintraege
+ *  stehen weiterhin nur hier im Hauptmodul.
  *
  *  Neu in 1.9 (Johannes' Wunsch, 20.12.2026): Sein
  *  JME-Logo in der Infobox, wie in seinen anderen
@@ -89,9 +121,9 @@
  *  Neu in 1.3 (Johannes' Test von 1.2): 1234+456 gab auf
  *  seinem System ERR:OVERFLOW statt 1690. Die Overflow-
  *  Pruefung im Kern kommt jetzt ohne grosse Konstante aus
- *  (siehe tlogic.goh), der Fehlercode wird als Schnappschuss
+ *  (siehe tlogic.goc), der Fehlercode wird als Schnappschuss
  *  gespeichert statt beim Zeichnen aus dem globalen
- *  calcErr gelesen, und vergifteter Zustand aus Vorversionen
+ *  calcError gelesen, und vergifteter Zustand aus Vorversionen
  *  (Modus, Ans, Variablen, Fenster) wird vor jeder Home-
  *  Auswertung in sichere Grenzen gezwungen.
  *
@@ -129,8 +161,8 @@
  *  und Pi stehen als th, sqrt und pi in Systemschrift.
  *
  *  Der Rechenkern (Parser, Statistik, Matrizen, Verteilungen,
- *  Graphen-CALC, TVM, TI-Basic-Teilmenge) steht in tlogic.goh
- *  und wird vom Pruefstand in test/ mit gcc geprueft.
+ *  Graphen-CALC, TVM, TI-Basic-Teilmenge) steht in tlogic.goc
+ *  (Schnittstelle tlogic.goh) und wird vom Pruefstand in test/ mit gcc geprueft.
  *
  *  Nicht mit Texas Instruments verbunden; Layout und Tasten-
  *  beschriftung sind dem TI-84 nachempfunden.
@@ -148,7 +180,7 @@
 #include <input.h>
 #include <initfile.h>
 /* Kein math.h (1.7): Die eigene Mathematik steht in
- * tlogic.goh, die double-Stubs in tsoft.asm. Ein libm-
+ * tlogic.goc, die double-Stubs in tsoft.asm. Ein libm-
  * Aufruf wuerde per Auto-Link still die watcomc-Library
  * importieren - genau der 1.6-Fehler. */
 
@@ -230,7 +262,9 @@ TiSoftFromI32Op(TiDbl _far *res, word lo, word hi, word unsig)
 }
 #pragma code_seg()
 
-/* Rechenkern: Parser, Mathematik, Statistik, Layout-Geometrie. */
+/* Rechenkern: nur die Schnittstelle einbinden; die
+ * Implementierung ist die eigene Uebersetzungseinheit
+ * tlogic.goc (Musterumbau 1.9.1). */
 @include "tlogic.goh"
 
 /* Bildschirme im Display. */
@@ -286,7 +320,6 @@ enum {
 @endc;
 
 @class GContentClass, VisContentClass;
-    @message void MSG_TI_REDRAW();
 @endc;
 
 @class GTiClass, VisClass;
@@ -366,7 +399,7 @@ enum {
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass GAboutLine1 = { GI_visMoniker = "Ti84"; }
-@object GenGlyphClass GAboutLine2 = { GI_visMoniker = "Version 1.9"; }
+@object GenGlyphClass GAboutLine2 = { GI_visMoniker = "Version 1.9.2"; }
 @object GenGlyphClass GAboutLogoGlyph = { GI_visMoniker = list { @GAboutLogo }; }
 @object GenGlyphClass GAboutLine4 = { GI_visMoniker = "Grafikrechner f\237r FreeGEOS"; }
 @object GenGlyphClass GAboutLine5 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
@@ -466,12 +499,33 @@ static GStateHandle curGs;
  * Ausschnitt in den Cache und blittert nur diesen
  * Ausschnitt auf den Bildschirm (Eingabezeile, Statuszeile,
  * eine Taste, Display, Verlaufstafel; Entscheidung in
- * TiDirtyFlags, tlogic.goh). In 1.0 verwarf jede Eingabe
+ * TiDirtyFlags, tlogic.goc). In 1.0 verwarf jede Eingabe
  * den Cache, malte alles neu und blitterte das volle
  * Fenster - auf Johannes' Hardware wurde erst alles
  * schwarz und baute sich dann langsam wieder auf. Voll
  * neu gemalt wird jetzt nur bei Start, Groessenaenderung
- * und Farbwechsel. */
+ * und Farbwechsel.
+ *
+ * Seit 1.9.2 gibt es zwei Cache-Plaetze (Fenster- und
+ * Vollbild-Szene): Bis 1.9.1 verwarf jeder F11-Wechsel
+ * die alte Szene und baute die neue von Grund auf -
+ * neue HugeBitmap, Vollflaechen-Fuellungen, 50 Tasten
+ * mit Schriftmessungen -, darum dauerte das Umschalten
+ * auf Johannes' System relativ lange. Jetzt bleibt die
+ * jeweils andere Szene stehen; Zurueckschalten ohne
+ * Eingabe dazwischen ist ein einziger Blit. Ob eine
+ * gespeicherte Szene noch den aktuellen Zustand zeigt,
+ * entscheidet die Zustands-Nummer sSceneGen: Jede
+ * Eingabe (RedrawChange) zaehlt sie hoch, jede fertig
+ * gemalte oder per Ausschnitt aktualisierte Szene
+ * bekommt die aktuelle Nummer. Nur gleiche Nummer,
+ * Groesse und Farbtiefe werden wiederverwendet - sonst
+ * Uebergangsbild plus Neuaufbau wie bisher, wobei die
+ * vorhandene Bitmap des anderen Platzes bei gleicher
+ * Groesse wiederverwendet statt neu angelegt wird.
+ * Die sBuf*-Variablen sind der Spiegel des aktuellen
+ * Platzes (sSlot), damit der uebrige Zeichenweg
+ * unveraendert bleibt; StoreSlot/LoadSlot gleichen ab. */
 static VMBlockHandle sBufBlock;
 static GStateHandle  sBufGs;
 static sword         sBufW, sBufH;
@@ -497,6 +551,30 @@ static int           sGraphClean;
 static int           sOvShown;      /* Ueberlagerung sichtbar */
 static TiRect        sOvCross;      /* ihr Fadenkreuz-Ausschnitt */
 static TiRect        sOvFooter;     /* ihr Fusszeilen-Ausschnitt */
+
+/* Ein Cache-Platz (1.9.2): Bitmap samt allem, was zum
+ * Wiederverwenden gehoert - Groesse, Farbtiefe, gueltige
+ * Szene, Zustands-Nummer und der Zustand, den die Szene
+ * zeigt (fuer TiDirtyFlags nach dem Zurueckschalten). */
+typedef struct {
+    VMBlockHandle block;
+    GStateHandle  gs;
+    sword         w, h;
+    byte          rgb;
+    Boolean       valid;
+    Boolean       hasScene;
+    unsigned      gen;
+    TiCacheState  cacheState;
+    int           cacheStateValid;
+    int           pressed;
+    int           modRing;
+    int           graphClean;
+} TiSceneSlot;
+static TiSceneSlot sSlots[2];
+static int         sSlot;           /* aktueller Platz 0/1 */
+static unsigned    sSceneGen = 1;   /* Zustands-Nummer */
+static unsigned    sSlotGen;        /* Nummer der aktuellen Szene */
+static void RefreshLcdGeom(void);
 
 /* KEIN FloatInit/FloatExit und keine Math-Library mehr
  * im Rechenweg (1.6): Die eigene Soft-Float-Arithmetik
@@ -602,11 +680,14 @@ static int    sUnitGroup, sUnitFrom, sUnitTo, sUnitRow;
 static char   sInfoLines[10][64];
 static int    sInfoN;
 
+/* Nur die Graphen-Ueberlagerung ist nach Groessen-/
+ * Farbwechsel hinfaellig. Die Szenen selbst bleiben
+ * stehen (1.9.2): Ob sie noch passen, entscheiden
+ * Groesse, Farbtiefe und Zustands-Nummer in
+ * PaintBuffered - verwerfen wuerde das schnelle
+ * Zurueckschalten und das Uebergangsbild kosten. */
 static void InvalidateCache(void)
 {
-    sBufValid = FALSE;
-    sCacheStateValid = 0;
-    sGraphClean = 0;
     sOvShown = 0;
 }
 static void RedrawChange(void);
@@ -630,9 +711,9 @@ ReadSettings(void)
     word size;
     int i;
     static const char *ykeys[3] = { "Y1", "Y2", "Y3" };
-    if (!InitFileReadInteger(INI_CAT, "Winkel", &w)) tiDeg = w != 0;
+    if (!InitFileReadInteger(INI_CAT, "Winkel", &w)) tiDegreeMode = w != 0;
     if (!InitFileReadInteger(INI_CAT, "Fix", &w) && w <= 10)
-        tiFix = (int) w - 1;
+        tiFixDecimals = (int) w - 1;
     for (i = 0; i < 3; i++) {
         int j, ok = 1;
         size = sizeof(buf);
@@ -648,33 +729,33 @@ ReadSettings(void)
             if (buf[j] < 32 || buf[j] > 126) { ok = 0; break; }
             if (buf[j] == '~') buf[j] = '^';
         }
-        if (ok) scopy(tiY[i], buf, EXPRMAX);
+        if (ok) scopy(tiYFunctions[i], buf, EXPRMAX);
     }
     /* Werte aus einer Vorversion in Grenzen zwingen (1.2).
      * Eine ungueltige Y-Funktion aus der INI bleibt stehen,
      * damit sie im Editor korrigierbar ist; GRAPH meldet
      * sie dann mit ERR:SYNTAX statt abzustuerzen. */
-    if (tiDeg != 0 && tiDeg != 1) tiDeg = 1;
-    if (tiFix < -1 || tiFix > 9) tiFix = -1;
-    if (tiSci < 0 || tiSci > 2) tiSci = 0;
+    if (tiDegreeMode != 0 && tiDegreeMode != 1) tiDegreeMode = 1;
+    if (tiFixDecimals < -1 || tiFixDecimals > 9) tiFixDecimals = -1;
+    if (tiSciNotation < 0 || tiSciNotation > 2) tiSciNotation = 0;
 }
 
 static void
 WriteSettings(void)
 {
     InitFileWriteInteger(INI_CAT, "Farben", sRgb);
-    InitFileWriteInteger(INI_CAT, "Winkel", (word) tiDeg);
-    InitFileWriteInteger(INI_CAT, "Fix", (word) (tiFix + 1));
+    InitFileWriteInteger(INI_CAT, "Winkel", (word) tiDegreeMode);
+    InitFileWriteInteger(INI_CAT, "Fix", (word) (tiFixDecimals + 1));
     {
         int i, j;
         static const char *ykeys[3] = { "Y1", "Y2", "Y3" };
         static char enc[EXPRMAX];
         for (i = 0; i < 3; i++) {
-            if (!tiY[i][0]) {
+            if (!tiYFunctions[i][0]) {
                 InitFileWriteString(INI_CAT, ykeys[i], "-");
                 continue;
             }
-            scopy(enc, tiY[i], EXPRMAX);
+            scopy(enc, tiYFunctions[i], EXPRMAX);
             for (j = 0; enc[j]; j++)
                 if (enc[j] == '^') enc[j] = '~';
             InitFileWriteString(INI_CAT, ykeys[i], enc);
@@ -690,7 +771,7 @@ WriteSettings(void)
  * Stapel; die Vorgabe des UI-Threads (2000 Byte) reicht dafuer
  * nicht (KR-06/KR-07 bei 7+3). Darum groesser anfordern.
  * 1.2: +16000 statt +8000, zusammen mit der Rekursions-
- * grenze im Kern (TI_MAX_DEPTH/TI_MAX_EVAL in tlogic.goh),
+ * grenze im Kern (TI_MAX_DEPTH/TI_MAX_EVAL in tlogic.goh, Parser in tlogic.goc),
  * damit auch GRAPH mit verschachtelten Y-Funktionen und
  * Zeichen-/Video-Treiber auf demselben Stapel Platz haben. */
 @method GProcessClass, MSG_PROCESS_CREATE_UI_THREAD
@@ -707,23 +788,23 @@ WriteSettings(void)
     Boolean colKnown;
 
     CalcReset();
-    scopy(tiY[0], "X^2-4", EXPRMAX);
-    tiListLen[0] = 5;
-    tiList[0][0] = 1; tiList[0][1] = 2; tiList[0][2] = 3;
-    tiList[0][3] = 4; tiList[0][4] = 5;
-    tiListLen[1] = 5;
-    tiList[1][0] = 2; tiList[1][1] = 4; tiList[1][2] = 5;
-    tiList[1][3] = 4; tiList[1][4] = 6;
-    tiMat[0][0][0] = 1; tiMat[0][0][1] = 2;
-    tiMat[0][1][0] = 3; tiMat[0][1][1] = 4;
+    scopy(tiYFunctions[0], "X^2-4", EXPRMAX);
+    tiListLengths[0] = 5;
+    tiLists[0][0] = 1; tiLists[0][1] = 2; tiLists[0][2] = 3;
+    tiLists[0][3] = 4; tiLists[0][4] = 5;
+    tiListLengths[1] = 5;
+    tiLists[1][0] = 2; tiLists[1][1] = 4; tiLists[1][2] = 5;
+    tiLists[1][3] = 4; tiLists[1][4] = 6;
+    tiMatrices[0][0][0] = 1; tiMatrices[0][0][1] = 2;
+    tiMatrices[0][1][0] = 3; tiMatrices[0][1][1] = 4;
     /* TVM-Beispiel: 360 Perioden, I% ist Zins je Periode
      * (0.5 = 6 Prozent im Jahr bei Monatsperioden). */
-    tiTvm[0] = 360; tiTvm[1] = 0.5; tiTvm[2] = 200000;
-    tiTvm[3] = 0; tiTvm[4] = 0;
-    scopy(tiProg[0][0], "Disp \"HALLO\"", 64);
-    scopy(tiProg[0][1], "For(I,1,5)", 64);
-    scopy(tiProg[0][2], "Disp I^2", 64);
-    scopy(tiProg[0][3], "End", 64);
+    tiTvmValues[0] = 360; tiTvmValues[1] = 0.5; tiTvmValues[2] = 200000;
+    tiTvmValues[3] = 0; tiTvmValues[4] = 0;
+    scopy(tiPrograms[0][0], "Disp \"HALLO\"", 64);
+    scopy(tiPrograms[0][1], "For(I,1,5)", 64);
+    scopy(tiPrograms[0][2], "Disp I^2", 64);
+    scopy(tiPrograms[0][3], "End", 64);
     tiRandState ^= (unsigned long) TimerGetCount() * 2654435761UL;
     if (tiRandState == 0) tiRandState = 123456789UL;
     ReadSettings();
@@ -789,16 +870,13 @@ NewSize(word w, word h)
 @method GContentClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
 {
     @callsuper();
+    /* Kein zusaetzliches Vollflaechen-Inval mehr (1.9.2):
+     * NewSize markiert Geometrie und Bild bereits als
+     * ungueltig, das System zeichnet daraufhin neu. Das
+     * fruehere MSG_TI_REDRAW mit GrInvalRect ueber die
+     * ganze Flaeche loeste ein zweites MSG_VIS_DRAW aus
+     * und damit einen zweiten Vollbild-Blit je Wechsel. */
     NewSize(viewWidth, viewHeight);
-    @send self::MSG_TI_REDRAW();
-}
-
-@method GContentClass, MSG_TI_REDRAW
-{
-    GStateHandle gs = @call GTi::MSG_VIS_VUP_CREATE_GSTATE();
-    if (!gs) return;
-    GrInvalRect(gs, 0, 0, W + orgX, H + orgY);
-    GrDestroyState(gs);
 }
 
 /***********************************************************************
@@ -900,7 +978,7 @@ GLine(byte c)
  * Lesbarkeit): Berkeley = Display/Tasten, Bison = Zahlen,
  * Esquire = Zweitbeschriftung/Menues, University = Schriftzug.
  * Die Groesse wird auf eine vorhandene Bitmap-Groesse gerundet
- * (SnapFontSize in tlogic.goh), damit sie scharf bleibt. */
+ * (SnapFontSize in tlogic.goc), damit sie scharf bleibt. */
 static void
 FontRole(word role, word size, Boolean bold)
 {
@@ -943,13 +1021,6 @@ static void
 DrawStr(sword x, sword y, const char *s)
 {
     GrDrawText(curGs, x, y, s, slen(s));
-}
-
-static void
-DrawStrC(sword cx, sword y, const char *s)
-{
-    word w = GrTextWidth(curGs, s, slen(s));
-    GrDrawText(curGs, cx - (sword) (w / 2), y, s, slen(s));
 }
 
 static void
@@ -1030,7 +1101,7 @@ LcdTitle(const char *title)
         buf[0] = 0;
         if (sMod2nd) sappend(buf, "2ND ", 24);
         if (sModAlpha || sAlphaLock) sappend(buf, "ALPHA ", 24);
-        sappend(buf, tiDeg ? "DEG 1.9" : "RAD 1.9", 24);
+        sappend(buf, tiDegreeMode ? "DEG 1.9.2" : "RAD 1.9.2", 24);
         DrawStrR(lcdR - 4, lcdT + 1, buf);
     }
 }
@@ -1084,7 +1155,7 @@ PaintHome(void)
     if (sHistN == 0) {
         FontLbl(lcdFont, FALSE);
         GText(CL_LCDINK);
-        DrawStr(lcdL + 4, lcdT + 4, "Ti84 1.9");
+        DrawStr(lcdL + 4, lcdT + 4, "Ti84 1.9.2");
         FontText(lcdFont, FALSE);
         DrawStr(lcdL + 4, lcdT + 4 + lcdLineH, "Ausdruck eingeben,");
         DrawStr(lcdL + 4, lcdT + 4 + 2 * lcdLineH, "ENTER rechnet.");
@@ -1098,7 +1169,7 @@ PaintHome(void)
         buf2[0] = 0;
         if (sMod2nd) sappend(buf2, "2ND ", 24);
         if (sModAlpha || sAlphaLock) sappend(buf2, "ALPHA ", 24);
-        sappend(buf2, tiDeg ? "DEG 1.9" : "RAD 1.9", 24);
+        sappend(buf2, tiDegreeMode ? "DEG 1.9.2" : "RAD 1.9.2", 24);
         DrawStrR(lcdR - 4, lcdT + 2, buf2);
     }
 }
@@ -1192,13 +1263,13 @@ static int
 ModeSelOf(int row)
 {
     switch (row) {
-    case 0: return tiSci;
-    case 1: return tiFix + 1;
-    case 2: return tiDeg;
-    case 3: return tiFuncMode;
-    case 4: return tiDot;
+    case 0: return tiSciNotation;
+    case 1: return tiFixDecimals + 1;
+    case 2: return tiDegreeMode;
+    case 3: return tiFunctionMode;
+    case 4: return tiDotMode;
     case 5: return sSimul;
-    case 6: return tiCplx;
+    case 6: return tiComplexMode;
     default: return sSplit;
     }
 }
@@ -1271,8 +1342,8 @@ static sword
 GraphPx(double x)
 {
     double f;
-    if (!dfinite(x) || tiXmax <= tiXmin) return grL;
-    f = (x - tiXmin) / (tiXmax - tiXmin);
+    if (!dfinite(x) || tiXMax <= tiXMin) return grL;
+    f = (x - tiXMin) / (tiXMax - tiXMin);
     if (f < -1) f = -1;
     if (f > 2) f = 2;
     return grL + (sword) (f * (grR - grL));
@@ -1281,8 +1352,8 @@ static sword
 GraphPy(double y)
 {
     double f;
-    if (!dfinite(y) || tiYmax <= tiYmin) return grB;
-    f = (y - tiYmin) / (tiYmax - tiYmin);
+    if (!dfinite(y) || tiYMax <= tiYMin) return grB;
+    f = (y - tiYMin) / (tiYMax - tiYMin);
     if (f < -1) f = -1;
     if (f > 2) f = 2;
     return grB - (sword) (f * (grB - grT));
@@ -1304,7 +1375,7 @@ DrawCurvePoint(sword px, sword py, sword *lastX, sword *lastY,
     }
     if (py < grT) py = grT;
     if (py > grB) py = grB;
-    if (tiDot) {
+    if (tiDotMode) {
         GArea(col);
         GrFillRect(curGs, px - 1, py - 1, px + 1, py + 1);
     } else if (*hasLast) {
@@ -1343,20 +1414,20 @@ PaintGraph(void)
     sGraphErrCode = ERR_NONE;
     GraphGeom();
     /* Gitter */
-    if (sGridOn && TiWindowValid(tiXmin, tiXmax, tiXscl,
-                                 tiYmin, tiYmax, tiYscl)) {
+    if (sGridOn && TiWindowValid(tiXMin, tiXMax, tiXScale,
+                                 tiYMin, tiYMax, tiYScale)) {
         double gx, gy;
         int guard = 0;
         GLine(CL_GRID);
-        for (gx = dfloor(tiXmin / tiXscl) * tiXscl; gx <= tiXmax
-             && guard++ < 220; gx += tiXscl) {
+        for (gx = dfloor(tiXMin / tiXScale) * tiXScale; gx <= tiXMax
+             && guard++ < 220; gx += tiXScale) {
             sword px = GraphPx(gx);
             if (px >= grL && px <= grR)
                 GrDrawLine(curGs, px, grT, px, grB);
         }
         guard = 0;
-        for (gy = dfloor(tiYmin / tiYscl) * tiYscl; gy <= tiYmax
-             && guard++ < 220; gy += tiYscl) {
+        for (gy = dfloor(tiYMin / tiYScale) * tiYScale; gy <= tiYMax
+             && guard++ < 220; gy += tiYScale) {
             sword py = GraphPy(gy);
             if (py >= grT && py <= grB)
                 GrDrawLine(curGs, grL, py, grR, py);
@@ -1369,21 +1440,21 @@ PaintGraph(void)
         GLine(CL_AXIS);
         if (ax >= grL && ax <= grR) GrDrawLine(curGs, ax, grT, ax, grB);
         if (ay >= grT && ay <= grB) GrDrawLine(curGs, grL, ay, grR, ay);
-        if (tiXscl > 0 && TiWindowValid(tiXmin, tiXmax, tiXscl,
-                                        tiYmin, tiYmax, tiYscl)) {
+        if (tiXScale > 0 && TiWindowValid(tiXMin, tiXMax, tiXScale,
+                                        tiYMin, tiYMax, tiYScale)) {
             int guard = 0;
-            for (gx = dfloor(tiXmin / tiXscl) * tiXscl; gx <= tiXmax
-                 && guard++ < 220; gx += tiXscl) {
+            for (gx = dfloor(tiXMin / tiXScale) * tiXScale; gx <= tiXMax
+                 && guard++ < 220; gx += tiXScale) {
                 sword px = GraphPx(gx);
                 if (px >= grL && px <= grR && ay >= grT && ay <= grB)
                     GrDrawLine(curGs, px, ay - 2, px, ay + 2);
             }
         }
-        if (tiYscl > 0 && TiWindowValid(tiXmin, tiXmax, tiXscl,
-                                        tiYmin, tiYmax, tiYscl)) {
+        if (tiYScale > 0 && TiWindowValid(tiXMin, tiXMax, tiXScale,
+                                        tiYMin, tiYMax, tiYScale)) {
             int guard = 0;
-            for (gy = dfloor(tiYmin / tiYscl) * tiYscl; gy <= tiYmax
-                 && guard++ < 220; gy += tiYscl) {
+            for (gy = dfloor(tiYMin / tiYScale) * tiYScale; gy <= tiYMax
+                 && guard++ < 220; gy += tiYScale) {
                 sword py = GraphPy(gy);
                 if (py >= grT && py <= grB && ax >= grL && ax <= grR)
                     GrDrawLine(curGs, ax - 2, py, ax + 2, py);
@@ -1400,7 +1471,7 @@ PaintGraph(void)
     /* Kurven je nach Modus */
     if (sPlotOn) {
         /* STAT PLOT: Scatter/XYLine/Histogram/Boxplot aus L1/L2 */
-        int n = tiListLen[sPlotLX];
+        int n = tiListLengths[sPlotLX];
         byte col = CL_CURVE0;
         if (sPlotType == 2) {
             /* Histogramm: 10 Klassen ueber den L1-Bereich */
@@ -1408,13 +1479,13 @@ PaintGraph(void)
             int bins[10], k;
             for (k = 0; k < 10; k++) bins[k] = 0;
             for (i = 0; i < n; i++) {
-                if (i == 0 || tiList[sPlotLX][i] < mn) mn = tiList[sPlotLX][i];
-                if (i == 0 || tiList[sPlotLX][i] > mx) mx = tiList[sPlotLX][i];
+                if (i == 0 || tiLists[sPlotLX][i] < mn) mn = tiLists[sPlotLX][i];
+                if (i == 0 || tiLists[sPlotLX][i] > mx) mx = tiLists[sPlotLX][i];
             }
             if (mx <= mn) mx = mn + 1;
             bw = (mx - mn) / 10;
             for (i = 0; i < n; i++) {
-                k = (int) ((tiList[sPlotLX][i] - mn) / bw);
+                k = (int) ((tiLists[sPlotLX][i] - mn) / bw);
                 if (k > 9) k = 9;
                 if (k >= 0) bins[k]++;
             }
@@ -1434,8 +1505,8 @@ PaintGraph(void)
             sword cy = (grT + grB) / 2, hh = (grB - grT) / 6;
             ListQuartiles(sPlotLX, &q1, &med, &q3);
             for (i = 0; i < n; i++) {
-                if (i == 0 || tiList[sPlotLX][i] < mn) mn = tiList[sPlotLX][i];
-                if (i == 0 || tiList[sPlotLX][i] > mx) mx = tiList[sPlotLX][i];
+                if (i == 0 || tiLists[sPlotLX][i] < mn) mn = tiLists[sPlotLX][i];
+                if (i == 0 || tiLists[sPlotLX][i] > mx) mx = tiLists[sPlotLX][i];
             }
             GLine(col);
             GrDrawLine(curGs, GraphPx(mn), cy, GraphPx(q1), cy);
@@ -1445,13 +1516,13 @@ PaintGraph(void)
             GrDrawLine(curGs, GraphPx(mn), cy - hh / 2, GraphPx(mn), cy + hh / 2);
             GrDrawLine(curGs, GraphPx(mx), cy - hh / 2, GraphPx(mx), cy + hh / 2);
         } else {
-            int m = tiListLen[sPlotLY];
+            int m = tiListLengths[sPlotLY];
             sword lx = 0, ly = 0;
             int has = 0;
             if (m < n) n = m;
             for (i = 0; i < n; i++) {
-                sword px = GraphPx(tiList[sPlotLX][i]);
-                sword py = GraphPy(tiList[sPlotLY][i]);
+                sword px = GraphPx(tiLists[sPlotLX][i]);
+                sword py = GraphPy(tiLists[sPlotLY][i]);
                 if (sPlotType == 1 && has) {
                     GLine(col);
                     GrDrawLine(curGs, lx, ly, px, py);
@@ -1461,52 +1532,52 @@ PaintGraph(void)
                 lx = px; ly = py; has = 1;
             }
         }
-    } else if (tiFuncMode == 1) {
+    } else if (tiFunctionMode == 1) {
         /* Par: X1T/Y1T .. X3T/Y3T, T von Tmin bis Tmax */
         int p;
         for (p = 0; p < 3; p++) {
             sword lx = 0, ly = 0;
             int has = 0, steps;
             double t;
-            if (!tiPar[p][0][0] || !tiPar[p][1][0]) continue;
+            if (!tiParametricExprs[p][0][0] || !tiParametricExprs[p][1][0]) continue;
             steps = (grR - grL) * 2;
             for (i = 0; i <= steps; i++) {
                 Val vx, vy;
-                t = tiTmin + (tiTmax - tiTmin) * i / steps;
+                t = tiTMin + (tiTMax - tiTMin) * i / steps;
                 /* T steht in der Variablen T und als X */
-                tiVar['T' - 'A'].re = t;
-                if (EvalExpr(tiPar[p][0], t, 1, &vx)) { has = 0; continue; }
-                if (EvalExpr(tiPar[p][1], t, 1, &vy)) { has = 0; continue; }
+                tiVariables['T' - 'A'].re = t;
+                if (EvalExpr(tiParametricExprs[p][0], t, 1, &vx)) { has = 0; continue; }
+                if (EvalExpr(tiParametricExprs[p][1], t, 1, &vy)) { has = 0; continue; }
                 DrawCurvePoint(GraphPx(vx.c.re), GraphPy(vy.c.re),
                                &lx, &ly, &has, (byte) (CL_CURVE0 + p));
             }
         }
-    } else if (tiFuncMode == 2) {
+    } else if (tiFunctionMode == 2) {
         /* Pol: r1..r3 ueber theta */
         int p;
         for (p = 0; p < 3; p++) {
             sword lx = 0, ly = 0;
             int has = 0, steps;
-            if (!tiPol[p][0]) continue;
+            if (!tiPolarExprs[p][0]) continue;
             steps = (grR - grL) * 2;
             for (i = 0; i <= steps; i++) {
                 Val vr;
-                double th = tiTmin + (tiTmax - tiTmin) * i / steps;
-                tiVar[26].re = th;
-                if (EvalExpr(tiPol[p], th, 1, &vr)) { has = 0; continue; }
+                double th = tiTMin + (tiTMax - tiTMin) * i / steps;
+                tiVariables[26].re = th;
+                if (EvalExpr(tiPolarExprs[p], th, 1, &vr)) { has = 0; continue; }
                 DrawCurvePoint(GraphPx(vr.c.re * dcos(th)),
                                GraphPy(vr.c.re * dsin(th)),
                                &lx, &ly, &has, (byte) (CL_CURVE0 + p));
             }
         }
-    } else if (tiFuncMode == 3) {
+    } else if (tiFunctionMode == 3) {
         /* Seq: u(n) als Punkte */
         int nn;
         for (nn = 1; nn <= 50; nn++) {
             Val v;
-            tiVar['N' - 'A'].re = nn;
-            if (!tiSeqF[0][0]) break;
-            if (EvalExpr(tiSeqF[0], nn, 1, &v)) continue;
+            tiVariables['N' - 'A'].re = nn;
+            if (!tiSequenceExprs[0][0]) break;
+            if (EvalExpr(tiSequenceExprs[0], nn, 1, &v)) continue;
             GArea(CL_CURVE0);
             GrFillRect(curGs, GraphPx(nn) - 2, GraphPy(v.c.re) - 2,
                        GraphPx(nn) + 2, GraphPy(v.c.re) + 2);
@@ -1520,19 +1591,19 @@ PaintGraph(void)
         for (yi = 0; yi < NYFUNC; yi++) {
             sword lx = 0, ly = 0, px;
             int has = 0;
-            if (!tiYOn[yi] || !tiY[yi][0]) continue;
+            if (!tiYFunctionOn[yi] || !tiYFunctions[yi][0]) continue;
             for (px = grL; px <= grR; px += step) {
-                double x = tiXmin + (tiXmax - tiXmin)
+                double x = tiXMin + (tiXMax - tiXMin)
                          * (px - grL) / (grR - grL);
                 double y;
-                calcErr = ERR_NONE;
+                calcError = ERR_NONE;
                 y = EvalYAt(yi, x);
-                if (calcErr) { has = 0; continue; }
+                if (calcError) { has = 0; continue; }
                 DrawCurvePoint(px, GraphPy(y), &lx, &ly, &has,
                                (byte) (CL_CURVE0 + yi));
             }
         }
-        calcErr = ERR_NONE;
+        calcError = ERR_NONE;
     }
     /* DRAW-Objekte */
     for (i = 0; i < sDrawN; i++) {
@@ -1553,14 +1624,14 @@ PaintGraph(void)
             break;
         case 4: {   /* Tangente an Y1 bei x */
             double x0 = sDrawP[i][0], y0, m;
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             y0 = EvalYAt(0, x0);
             m = GraphDeriv(0, x0);
-            calcErr = ERR_NONE;
-            GrDrawLine(curGs, GraphPx(tiXmin),
-                       GraphPy(y0 + m * (tiXmin - x0)),
-                       GraphPx(tiXmax),
-                       GraphPy(y0 + m * (tiXmax - x0)));
+            calcError = ERR_NONE;
+            GrDrawLine(curGs, GraphPx(tiXMin),
+                       GraphPy(y0 + m * (tiXMin - x0)),
+                       GraphPx(tiXMax),
+                       GraphPy(y0 + m * (tiXMax - x0)));
             break;
         }
         case 5: {
@@ -1575,18 +1646,18 @@ PaintGraph(void)
         case 6: {   /* Shade zwischen Y1 und Y2 */
             sword px;
             for (px = grL; px <= grR; px += 3) {
-                double x = tiXmin + (tiXmax - tiXmin)
+                double x = tiXMin + (tiXMax - tiXMin)
                          * (px - grL) / (grR - grL);
                 double y1, y2;
-                calcErr = ERR_NONE;
+                calcError = ERR_NONE;
                 y1 = EvalYAt(0, x);
-                if (calcErr) continue;
+                if (calcError) continue;
                 y2 = EvalYAt(1, x);
-                if (calcErr) continue;
+                if (calcError) continue;
                 GLine(CL_GRID);
                 GrDrawLine(curGs, px, GraphPy(y1), px, GraphPy(y2));
             }
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             break;
         }
         case 7:
@@ -1607,14 +1678,14 @@ PaintGraph(void)
         FontNum(lcdFont, FALSE);
         GText(CL_LCDINK);
         for (r = 0; r < 6; r++) {
-            double x = tiTblStart + r * tiTblDelta, y;
+            double x = tiTableStart + r * tiTableDelta, y;
             char bx[40], by[40], line[64];
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             y = EvalYAt(0, x);
             FmtNum(x, bx);
-            if (calcErr) scopy(by, "ERR", 40);
+            if (calcError) scopy(by, "ERR", 40);
             else FmtNum(y, by);
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             line[0] = 0;
             sappend(line, bx, 64);
             sappend(line, " ", 64);
@@ -1640,12 +1711,12 @@ PaintGraphOverlay(void)
     if (sScreen != SCR_GRAPH || sErrShow || sOff) return;
     GraphGeom();
     /* TRACE-Fadenkreuz */
-    if (sTrace && tiFuncMode == 0 && !sPlotOn) {
+    if (sTrace && tiFunctionMode == 0 && !sPlotOn) {
         double y;
         sword px, py;
-        calcErr = ERR_NONE;
+        calcError = ERR_NONE;
         y = EvalYAt(sTraceFunc, sTraceX);
-        if (!calcErr) {
+        if (!calcError) {
             px = GraphPx(sTraceX);
             py = GraphPy(y);
             if (py < grT) py = grT;
@@ -1674,7 +1745,7 @@ PaintGraphOverlay(void)
                 sappend(sGraphMsg, by, 64);
             }
         }
-        calcErr = ERR_NONE;
+        calcError = ERR_NONE;
     }
     /* Zoom-Box-Ecke */
     if (sZoomBox == 2) {
@@ -1722,7 +1793,7 @@ PaintTable(void)
     sword colW;
     LcdTitle("TABLE");
     for (yi = 0; yi < NYFUNC; yi++) {
-        if (tiYOn[yi] && tiY[yi][0]) {
+        if (tiYFunctionOn[yi] && tiYFunctions[yi][0]) {
             if (f1 < 0) f1 = yi;
             else if (f2 < 0) f2 = yi;
         }
@@ -1748,27 +1819,27 @@ PaintTable(void)
     rows = (lcdB - lcdT - 2 * lcdLineH - 6) / lcdLineH;
     FontNum(lcdFont, FALSE);
     for (r = 0; r < rows; r++) {
-        double x = tiTblStart + (sTblScroll + r) * tiTblDelta;
+        double x = tiTableStart + (sTblScroll + r) * tiTableDelta;
         char bx[40], by[40];
         sword y = lcdT + 2 * lcdLineH + 4 + r * lcdLineH;
         FmtNum(x, bx);
         DrawStr(lcdL + 4, y, bx);
         if (f1 >= 0) {
             double yv;
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             yv = EvalYAt(f1, x);
-            if (calcErr) scopy(by, "ERR", 40);
+            if (calcError) scopy(by, "ERR", 40);
             else FmtNum(yv, by);
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             DrawStr(lcdL + colW + 4, y, by);
         }
         if (f2 >= 0) {
             double yv;
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             yv = EvalYAt(f2, x);
-            if (calcErr) scopy(by, "ERR", 40);
+            if (calcError) scopy(by, "ERR", 40);
             else FmtNum(yv, by);
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
             DrawStr(lcdL + 2 * colW + 4, y, by);
         }
     }
@@ -1798,7 +1869,7 @@ PaintListEdit(void)
             sword y = lcdT + 2 * lcdLineH + 4 + r * lcdLineH;
             char bv[40];
             if (sListRow >= rows) idx = sListRow - rows + 1 + r;
-            if (idx < tiListLen[li]) FmtNum(tiList[li][idx], bv);
+            if (idx < tiListLengths[li]) FmtNum(tiLists[li][idx], bv);
             else scopy(bv, "-", 40);
             if (li == sListCol && idx == sListRow) {
                 GArea(CL_SEL);
@@ -1844,20 +1915,20 @@ PaintMatEdit(void)
         sappend(title, b, 32);
     }
     sappend(title, "] ", 32);
-    appendLong(title, tiMatR[sMatSel], 32);
+    appendLong(title, tiMatrixRows[sMatSel], 32);
     sappend(title, "x", 32);
-    appendLong(title, tiMatC[sMatSel], 32);
+    appendLong(title, tiMatrixCols[sMatSel], 32);
     LcdTitle(title);
-    cellW = (lcdR - lcdL - 8) / (tiMatC[sMatSel] > 0 ? tiMatC[sMatSel] : 1);
+    cellW = (lcdR - lcdL - 8) / (tiMatrixCols[sMatSel] > 0 ? tiMatrixCols[sMatSel] : 1);
     cellH = lcdLineH + 4;
     FontNum(lcdFont, FALSE);
-    for (r = 0; r < tiMatR[sMatSel]; r++) {
-        for (c = 0; c < tiMatC[sMatSel]; c++) {
+    for (r = 0; r < tiMatrixRows[sMatSel]; r++) {
+        for (c = 0; c < tiMatrixCols[sMatSel]; c++) {
             sword x = lcdL + 4 + c * cellW;
             sword y = lcdT + lcdLineH + 6 + r * cellH;
             char bv[40];
             if (y + cellH > lcdB - lcdLineH) break;
-            FmtNum(tiMat[sMatSel][r][c], bv);
+            FmtNum(tiMatrices[sMatSel][r][c], bv);
             if (r == sMatRow && c == sMatCol) {
                 GArea(CL_SEL);
                 GrFillRect(curGs, x, y, x + cellW - 2, y + cellH);
@@ -2030,7 +2101,7 @@ PaintUnit(void)
     v = 0;
     if (EvalExpr(sCellBuf[0] ? sCellBuf : "0", 0, 0, &val) == 0)
         v = ValReal(&val);
-    calcErr = ERR_NONE;
+    calcError = ERR_NONE;
     if (sUnitGroup < 7)
         v = UnitConvert(sUnitGroup, sUnitFrom, sUnitTo, v);
     else
@@ -2104,7 +2175,7 @@ PaintPrgm(void)
         buf[0] = 0;
         appendLong(buf, i + 1, 48);
         sappend(buf, ":", 48);
-        sappend(buf, tiProgName[i], 48);
+        sappend(buf, tiProgramNames[i], 48);
         if (i == sProgSel) {
             GArea(CL_SEL);
             GrFillRect(curGs, lcdL + 2, y, lcdR - 2, y + lcdLineH);
@@ -2125,13 +2196,13 @@ static void
 PaintPrgmOut(void)
 {
     int i;
-    LcdTitle(tiProgName[sProgSel]);
+    LcdTitle(tiProgramNames[sProgSel]);
     FontText(lcdFont, FALSE);
     GText(CL_LCDINK);
-    for (i = 0; i < prgmOutN; i++) {
+    for (i = 0; i < programOutputCount; i++) {
         sword y = lcdT + lcdLineH + 4 + i * lcdLineH;
         if (y + lcdLineH > lcdB - lcdLineH) break;
-        DrawStr(lcdL + 4, y, prgmOut[i]);
+        DrawStr(lcdL + 4, y, programOutput[i]);
     }
     DrawStr(lcdL + 4, lcdB - lcdLineH, "Done");
 }
@@ -2145,8 +2216,8 @@ PaintError(void)
     GrFillRect(curGs, lcdL, lcdT, lcdR, lcdB);
     FontText(lcdFont, TRUE);
     GText(CL_LCDINK);
-    /* Schnappschuss statt globalem calcErr (1.3): Beim
-     * Zeichnen kann calcErr laengst ueberschrieben sein
+    /* Schnappschuss statt globalem calcError (1.3): Beim
+     * Zeichnen kann calcError laengst ueberschrieben sein
      * (Graphen-/Verlaufs-Malerei), dann stuende hier der
      * falsche Fehler - z. B. ERR:OVERFLOW fuer alles. */
     DrawStr(lcdL + 4, y, ErrText(sErrCode));
@@ -2170,6 +2241,56 @@ PaintError(void)
 
 #pragma code_seg("DrawCode")
 
+/* Schriftbreiten der Tastenbeschriftungen (1.9.2): Die
+ * Beschriftungen sind fest, ihre Breite haengt nur von
+ * Rolle und Nenngroesse ab. Bis 1.9.1 mass PaintKey bei
+ * jedem Vollaufbau jede Breite neu (Passprobe der
+ * Zweitbeschriftung, Schrumpf-Schleife und Zentrierung:
+ * mindestens 162 GrTextWidth fuer 50 Tasten), samt
+ * Schriftwechsel in der Schrumpf-Schleife. Jetzt steht
+ * jede einmal gemessene Breite hier (0 = noch nicht
+ * gemessen; echte Breiten sind groesser), indiziert mit
+ * Nenngroesse minus 9: Hauptbeschriftung 9..18,
+ * Zweitbeschriftung 9..12. Beim Zurueckschalten auf
+ * eine bekannte Groesse wird gar nicht mehr gemessen. */
+static sword sKeyMainW[NKEYS][10];
+static sword sKeySecondW[NKEYS][4];
+static sword sKeyAlphaW[NKEYS][4];
+
+/* Breite einer Beschriftung: which 0 = 2nd, 1 = ALPHA,
+ * 2 = Hauptbeschriftung. Nur beim ersten Mal wird die
+ * Schrift gesetzt und wirklich gemessen; die gesetzte
+ * Schrift bleibt danach stehen, der Aufrufer setzt sie
+ * vor dem Zeichnen ohnehin passend (PaintState merkt
+ * sich, was schon steht). */
+static sword
+KeyLabelWidth(int key, int which, word size)
+{
+    sword *slot;
+    const char *txt;
+    if (which == 2) {
+        slot = &sKeyMainW[key][size - 9];
+        txt = tiKeys[key].main;
+    } else if (which == 1) {
+        slot = &sKeyAlphaW[key][size - 9];
+        txt = tiKeys[key].alpha;
+    } else {
+        slot = &sKeySecondW[key][size - 9];
+        txt = tiKeys[key].second;
+    }
+    if (*slot == 0) {
+        if (which == 2) {
+            if (tiKeys[key].kind == 2) FontNum(size, TRUE);
+            else FontText(size, TRUE);
+        } else {
+            FontLbl(size, TRUE);
+        }
+        *slot = (sword) GrTextWidth(curGs, txt, slen(txt));
+        if (*slot == 0) *slot = 1;   /* 0 heisst ungemessen */
+    }
+    return *slot;
+}
+
 /* Eine Taste zeichnen: Zweitbeschriftung darueber (2nd blau
  * links, ALPHA gruen rechts, Esquire), Taste mit Haupt-
  * beschriftung (Berkeley, Zahlen Bison). Gedrueckt = heller
@@ -2186,24 +2307,24 @@ PaintKey(int key, sword bl, sword bt, sword br, sword bb)
     mainSize = (word) ClampS(bw / 20, 9, 18);
     if (tiKeys[key].kind == 0 && mainSize > 12) mainSize = 12;
     subSize = (word) ClampS(bw / 32, 9, 12);
-    /* Zweitbeschriftungen ueber der Taste */
+    /* Zweitbeschriftungen ueber der Taste, Breiten aus
+     * dem Breiten-Cache (1.9.2, KeyLabelWidth). */
     if (tiKeys[key].second[0]) {
         FontLbl(subSize, TRUE);
         GText(CL_SECOND);
         DrawStr(l, t - subSize - 1, tiKeys[key].second);
     }
     if (tiKeys[key].alpha[0] && tiKeys[key].alpha[0] != ' ') {
-        FontLbl(subSize, TRUE);
         /* Passt beides nicht nebeneinander (z. B. STAT PLOT
          * und F1), gewinnt die 2nd-Beschriftung. */
         if (!tiKeys[key].second[0]
-            || (sword) GrTextWidth(curGs, tiKeys[key].second,
-                                   slen(tiKeys[key].second))
-               + (sword) GrTextWidth(curGs, tiKeys[key].alpha,
-                                     slen(tiKeys[key].alpha))
-               <= r - l + 6) {
+            || KeyLabelWidth(key, 0, subSize)
+               + KeyLabelWidth(key, 1, subSize) <= r - l + 6) {
+            FontLbl(subSize, TRUE);
             GText(CL_ALPHA);
-            DrawStrR(r, t - subSize - 1, tiKeys[key].alpha);
+            DrawStr(l + (r - l)
+                    - KeyLabelWidth(key, 1, subSize),
+                    t - subSize - 1, tiKeys[key].alpha);
         }
     }
     /* Tastenkoerper */
@@ -2255,23 +2376,22 @@ PaintKey(int key, sword bl, sword bt, sword br, sword bb)
         GrFillPolygon(curGs, ODD_EVEN, pts, 3);
         return;
     }
+    /* Lange Namen (WINDOW, ENTER) schrittweise kleiner,
+     * bis sie auf die Taste passen. Die Breiten kommen
+     * aus dem Breiten-Cache (1.9.2): Die Schleife setzt
+     * keine Schrift mehr um, solange die Breite schon
+     * einmal gemessen wurde. */
+    while (mainSize > 9
+           && KeyLabelWidth(key, 2, mainSize) > r - l - 2)
+        mainSize--;
     if (tiKeys[key].kind == 2)
         FontNum(mainSize, TRUE);
     else
         FontText(mainSize, TRUE);
     GText(txt);
-    /* Lange Namen (WINDOW, ENTER) schrittweise kleiner,
-     * bis sie auf die Taste passen. */
-    while (mainSize > 9
-           && (sword) GrTextWidth(curGs, tiKeys[key].main,
-                                  slen(tiKeys[key].main)) > r - l - 2) {
-        mainSize--;
-        if (tiKeys[key].kind == 2) FontNum(mainSize, TRUE);
-        else FontText(mainSize, TRUE);
-        GText(txt);
-    }
-    DrawStrC((l + r) / 2, t + (b - t - (sword) mainSize) / 2,
-             tiKeys[key].main);
+    DrawStr((l + r) / 2 - KeyLabelWidth(key, 2, mainSize) / 2,
+            t + (b - t - (sword) mainSize) / 2,
+            tiKeys[key].main);
 }
 
 /* Verlaufstafel links (nur bei breitem Fenster). Wird nach
@@ -2285,8 +2405,17 @@ PaintHistPanel(sword bl)
     int i;
     if (bl > 170) {
         pw = bl - 16;
+        /* Nur die vier Eckenquadrate in Hintergrundfarbe
+         * (1.9.2): Die runde Tafel deckt den Rest ihres
+         * Rechtecks selbst ab, alte Eintraege darunter
+         * verschwinden mit ihr. Bis 1.9.1 wurde das ganze
+         * Tafelrechteck erst hintergrundfarben gefuellt
+         * und dann fast komplett uebermalt. */
         GArea(CL_BACK);
-        GrFillRect(curGs, 8, 8, 8 + pw, H - 8);
+        GrFillRect(curGs, 8, 8, 14, 14);
+        GrFillRect(curGs, 8 + pw - 6, 8, 8 + pw, 14);
+        GrFillRect(curGs, 8, H - 14, 14, H - 8);
+        GrFillRect(curGs, 8 + pw - 6, H - 14, 8 + pw, H - 8);
         GArea(CL_PANEL);
         GrFillRoundRect(curGs, 8, 8, 8 + pw, H - 8, 6);
         FontTitle(14, TRUE);
@@ -2390,7 +2519,7 @@ PaintLcd(sword bl, sword bt, sword br, sword bb)
         case SCR_WINDOW: PaintFields("WINDOW"); break;
         case SCR_TBLSET: PaintFields("TABLE SETUP"); break;
         case SCR_FINANCE: PaintFields("FINANZ (TVM)"); break;
-        case SCR_PRGMEDIT: PaintFields(tiProgName[sProgSel]); break;
+        case SCR_PRGMEDIT: PaintFields(tiProgramNames[sProgSel]); break;
         case SCR_GRAPH: PaintGraph(); break;
         case SCR_TABLE: PaintTable(); break;
         case SCR_MODE: PaintMode(); break;
@@ -2421,8 +2550,23 @@ PaintAll(void)
 {
     sword bl, bt, br, bb;
     int i;
-    GArea(CL_BACK);
-    GrFillRect(curGs, 0, 0, W, H);
+    /* Hintergrund nur dort fuellen, wo er sichtbar
+     * bleibt (1.9.2, TiBackgroundRects im Kern): Gehaeuse
+     * und Tafeln decken fast die ganze Flaeche ab, die
+     * Vollflaechen-Fuellung von frueher war zum groessten
+     * Teil umsonst. Rueckfall -1 fuellt wie frueher voll. */
+    {
+        TiRect rc[32];
+        int n = TiBackgroundRects(W, H, rc, 32);
+        GArea(CL_BACK);
+        if (n < 0) {
+            GrFillRect(curGs, 0, 0, W, H);
+        } else {
+            for (i = 0; i < n; i++)
+                GrFillRect(curGs, rc[i].l, rc[i].t,
+                           rc[i].r, rc[i].b);
+        }
+    }
     BodyRect(W, H, &bl, &bt, &br, &bb);
     PaintHistPanel(bl);
     PaintHelpPanel(br);
@@ -2454,7 +2598,7 @@ PaintAll(void)
  *    den Cache (Eingabezeile, Display, Verlaufstafel, eine
  *    Taste) und blittert nur diesen Ausschnitt mit Clip-
  *    Rechteck auf den Bildschirm. Welcher Ausschnitt noetig
- *    ist, entscheidet TiDirtyFlags (tlogic.goh) aus dem
+ *    ist, entscheidet TiDirtyFlags (tlogic.goc) aus dem
  *    Vergleich Cache-Zustand gegen jetzt.
  * 3. TRACE-Fadenkreuz und Graphen-Fusszeile sind eine
  *    Ueberlagerung auf dem Bildschirm; die alte Position
@@ -2466,18 +2610,42 @@ PaintAll(void)
  * dann langsamer Neuaufbau. Das gibt es nicht mehr: Kein
  * Pfad einer Eingabe loescht oder blittert die ganze
  * Flaeche. Ohne Cache (Speicher zu knapp) wird wie in 1.0
- * direkt und komplett gezeichnet. */
+ * direkt und komplett gezeichnet.
+ * 4. Seit 1.9.2 stehen zwei Szenen im Cache (Fenster
+ *    und Vollbild, siehe TiSceneSlot oben): Umschalten
+ *    ohne Eingabe dazwischen ist nur ein Blit statt
+ *    Neuaufbau, die Zustands-Nummer sSceneGen schuetzt
+ *    vor veralteten Szenen. */
 
-/* Puffer freigeben: GrDestroyBitmap mit BMD_KILL_DATA
- * loescht Zeichenkontext und Bitmap-Daten. Handles auf
- * NullHandle, damit ein zweiter Aufruf nichts doppelt
- * freigibt (Handle-Lektion KR-09). Der Cache bleibt
- * zwischen Eingaben bestehen, er wird nie pro Tastendruck
- * angelegt oder freigegeben. */
+/* Einen Cache-Platz freigeben: GrDestroyBitmap mit
+ * BMD_KILL_DATA loescht Zeichenkontext und Bitmap-Daten.
+ * Handles auf NullHandle, damit ein zweiter Aufruf
+ * nichts doppelt freigibt (Handle-Lektion KR-09). Die
+ * Plaetze bleiben zwischen Eingaben bestehen, sie
+ * werden nie pro Tastendruck angelegt oder freigegeben. */
+static void
+FreeSlot(int i)
+{
+    if (sSlots[i].gs) GrDestroyBitmap(sSlots[i].gs, BMD_KILL_DATA);
+    sSlots[i].gs = NullHandle;
+    sSlots[i].block = NullHandle;
+    sSlots[i].w = sSlots[i].h = 0;
+    sSlots[i].valid = FALSE;
+    sSlots[i].hasScene = FALSE;
+    sSlots[i].gen = 0;
+    sSlots[i].cacheStateValid = 0;
+    sSlots[i].pressed = -1;
+    sSlots[i].modRing = 0;
+    sSlots[i].graphClean = 0;
+}
+
+/* Beide Plaetze freigeben (Fenster zu, MSG_VIS_CLOSE)
+ * und den Spiegel des aktuellen Platzes leeren. */
 static void
 FreeBuffer(void)
 {
-    if (sBufGs) GrDestroyBitmap(sBufGs, BMD_KILL_DATA);
+    FreeSlot(0);
+    FreeSlot(1);
     sBufGs = NullHandle;
     sBufBlock = NullHandle;
     sBufW = sBufH = 0;
@@ -2486,27 +2654,116 @@ FreeBuffer(void)
     sCacheStateValid = 0;
     sGraphClean = 0;
     sOvShown = 0;
+    sSlotGen = 0;
 }
 
-/* Puffer in aktueller Groesse und Farbtiefe bereitstellen.
- * Neu angelegt wird er nur bei Groessen-/Farbwechsel. */
+/* Spiegel (sBuf* und Zustand) in den aktuellen Platz
+ * zurueckschreiben, bevor auf den anderen gewechselt
+ * wird. SnapshotCache ruft das nach jeder Aktualisierung,
+ * damit der Platz immer den neuesten Stand traegt. */
+static void
+StoreSlot(void)
+{
+    TiSceneSlot *sl = &sSlots[sSlot];
+    sl->block = sBufBlock;
+    sl->gs = sBufGs;
+    sl->w = sBufW;
+    sl->h = sBufH;
+    sl->rgb = sBufRgb;
+    sl->valid = sBufValid;
+    sl->hasScene = sBufHasScene;
+    sl->gen = sSlotGen;
+    sl->cacheState = sCacheState;
+    sl->cacheStateValid = sCacheStateValid;
+    sl->pressed = sCachePressed;
+    sl->modRing = sCacheModRing;
+    sl->graphClean = sGraphClean;
+}
+
+/* Platz i zum aktuellen machen: Spiegel aus dem Platz
+ * laden. Die Graphen-Ueberlagerung gehoert zum alten
+ * Bildschirm und ist danach weg; PaintGraphOverlay
+ * malt sie bei Bedarf neu. */
+static void
+LoadSlot(int i)
+{
+    TiSceneSlot *sl = &sSlots[i];
+    sSlot = i;
+    sBufBlock = sl->block;
+    sBufGs = sl->gs;
+    sBufW = sl->w;
+    sBufH = sl->h;
+    sBufRgb = sl->rgb;
+    sBufValid = sl->valid;
+    sBufHasScene = sl->hasScene;
+    sSlotGen = sl->gen;
+    sCacheState = sl->cacheState;
+    sCacheStateValid = sl->cacheStateValid;
+    sCachePressed = sl->pressed;
+    sCacheModRing = sl->modRing;
+    sGraphClean = sl->graphClean;
+    sOvShown = 0;
+}
+
+/* Zeigt Platz i schon die aktuelle Szene in aktueller
+ * Groesse und Farbtiefe? Nur dann darf er ohne
+ * Neuaufbau auf den Bildschirm (1.9.2). Die Zustands-
+ * Nummer muss stimmen: Jede Eingabe zaehlt sSceneGen
+ * hoch, eine aeltere Szene ist damit nie wieder
+ * aktuell, auch wenn sie gleich gross ist. */
+static Boolean
+SlotReusable(int i)
+{
+    TiSceneSlot *sl = &sSlots[i];
+    return sl->block && sl->gs && sl->w == W && sl->h == H
+        && sl->rgb == sRgb && sl->valid
+        && sl->gen == sSceneGen;
+}
+
+/* Bitmap fuer Platz i in aktueller Groesse und Farbtiefe
+ * neu anlegen (alte wird freigegeben). FALSE bei zu
+ * wenig Speicher; der Platz ist dann leer, der Aufrufer
+ * entscheidet ueber den Rueckfall. */
+static Boolean
+AllocSlot(int i)
+{
+    FreeSlot(i);
+    sSlots[i].block = GrCreateBitmap(
+        sRgb ? (BMF_24BIT | BMT_COMPLEX) : BMF_4BIT,
+        W, H, ClipboardGetClipboardFile(), 0, &sSlots[i].gs);
+    if (!sSlots[i].block || !sSlots[i].gs) {
+        FreeSlot(i);
+        return FALSE;
+    }
+    sSlots[i].w = W;
+    sSlots[i].h = H;
+    sSlots[i].rgb = sRgb;
+    return TRUE;
+}
+
+/* Puffer in aktueller Groesse und Farbtiefe bereitstellen
+ * (Eingabe-Pfad, RedrawChange). Aktueller Platz passt:
+ * gut, die Eingabe malt ihren Ausschnitt hinein. Der
+ * andere Platz zeigt die Szene vor dieser Eingabe in
+ * passender Groesse (Groessenwechsel ohne Neuzeichnen
+ * dazwischen): herueberwechseln, die Ausschnitt-Logik
+ * malt dann nur die Differenz. Sonst FALSE, dann baut
+ * PaintBuffered die Szene komplett auf. Angelegt wird
+ * hier nichts mehr (1.9.2): Anlegen plus Uebergangsbild
+ * ist Sache von PaintBuffered, damit eine Eingabe nie
+ * erst eine Bitmap anlegt und die alte Szene wegwirft. */
 static Boolean
 EnsureBuffer(void)
 {
     if (sBufBlock && sBufGs && sBufW == W && sBufH == H
         && sBufRgb == sRgb) return TRUE;
-    FreeBuffer();
-    sBufBlock = GrCreateBitmap(sRgb ? (BMF_24BIT | BMT_COMPLEX) : BMF_4BIT,
-                               W, H, ClipboardGetClipboardFile(), 0,
-                               &sBufGs);
-    if (!sBufBlock || !sBufGs) {
-        FreeBuffer();
-        return FALSE;
+    if (SlotReusable(1 - sSlot)) {
+        StoreSlot();
+        LoadSlot(1 - sSlot);
+        RefreshLcdGeom();
+        return TRUE;
     }
-    sBufW = W; sBufH = H; sBufRgb = sRgb;
-    sBufValid = FALSE;
-    sBufHasScene = FALSE;
-    return TRUE;
+    return FALSE;
 }
 
 /* Sichtbarer Zustand jetzt, fuer TiDirtyFlags. mod kodiert
@@ -2520,7 +2777,7 @@ CurState(void)
     st.off = sOff;
     st.histN = sHistN;
     st.mod = (sMod2nd ? 1 : 0) | (sModAlpha ? 2 : 0)
-           | (sAlphaLock ? 4 : 0) | (tiDeg ? 8 : 0);
+           | (sAlphaLock ? 4 : 0) | (tiDegreeMode ? 8 : 0);
     st.home = (sScreen == SCR_HOME);
     st.graph = (sScreen == SCR_GRAPH);
     return st;
@@ -2542,6 +2799,12 @@ SnapshotCache(void)
     sCacheStateValid = 1;
     sCachePressed = sPressed;
     sCacheModRing = ModRing();
+    /* Die Szene zeigt jetzt den aktuellen Zustand:
+     * Zustands-Nummer stempeln und Platz abgleichen,
+     * damit sie nach einem Groessenwechsel ohne Eingabe
+     * dazwischen wiederverwendet werden darf (1.9.2). */
+    sSlotGen = sSceneGen;
+    StoreSlot();
 }
 
 /* Einen Ausschnitt des Cache auf den Bildschirm geben:
@@ -2576,6 +2839,23 @@ BlitRect(const TiRect *rc)
  * Farbwechsel), Graphen-Ueberlagerung darueber. curGs ist
  * der Bildschirm-Kontext. Das System beschraenkt den Blit
  * beim Neuzeichnen auf den freigelegten Ausschnitt. */
+/* Display-Geometrie fuer die aktuelle Groesse neu
+ * ableiten, ohne zu malen (1.9.2): Nach dem
+ * Wiederverwenden einer gespeicherten Szene stehen
+ * lcdL..lcdB und lcdFont noch auf der anderen Groesse,
+ * Graphen-Ueberlagerung und Ausschnitt-Logik brauchen
+ * aber die aktuellen Werte. Reine Integer-Rechnung
+ * wie in PaintLcd, keine Schriftmessung. */
+static void
+RefreshLcdGeom(void)
+{
+    sword bl, bt, br, bb;
+    BodyRect(W, H, &bl, &bt, &br, &bb);
+    LcdRect(bl, bt, br, bb, &lcdL, &lcdT, &lcdR, &lcdB);
+    lcdT += 12;
+    SetupLcdFont();
+}
+
 /* Uebergangsbild beim Groessenwechsel (1.8, Johannes:
  * ca. 3 Sekunden schwarz beim Vollbild-Umschalten): Das
  * System loescht die neue Fensterflaeche schwarz, bevor
@@ -2584,36 +2864,97 @@ BlitRect(const TiRect *rc)
  * geblittert war. Jetzt kommt zuerst die alte Szene
  * mittig auf den Hintergrund (ein einziger Blit, kein
  * Neuzeichnen), dann entsteht die neue Szene im Puffer
- * und ersetzt das Uebergangsbild am Stueck. curGs ist
- * der Bildschirm-Kontext. */
+ * und ersetzt das Uebergangsbild am Stueck. Seit 1.9.2
+ * wird der Hintergrund nur noch in den Streifen um die
+ * alte Szene gefuellt (TiTransitionFillRects im Kern),
+ * nicht mehr unter ihr - das Bild bleibt gleich, die
+ * Fuellflaeche sinkt deutlich. curGs ist der
+ * Bildschirm-Kontext, die alte Szene ist der aktuelle
+ * Cache-Platz. */
 static void
 PaintTransition(void)
 {
+    TiRect rc[4];
+    int i, n;
     if (!sBufBlock || !sBufHasScene) return;
+    n = TiTransitionFillRects(W, H, sBufW, sBufH, rc);
     GArea(CL_BACK);
-    GrFillRect(curGs, 0, 0, W, H);
+    for (i = 0; i < n; i++)
+        GrFillRect(curGs, rc[i].l, rc[i].t, rc[i].r, rc[i].b);
     GrDrawHugeBitmap(curGs,
                      TiTransitionOffset(W, sBufW),
                      TiTransitionOffset(H, sBufH),
                      ClipboardGetClipboardFile(), sBufBlock);
 }
 
+/* Komplett ausgeben: ruhende Szene aus dem Cache am
+ * Stueck, Graphen-Ueberlagerung darueber. Drei Faelle
+ * (1.9.2):
+ * 1. Aktueller Platz zeigt schon die aktuelle Szene in
+ *    dieser Groesse (Neuzeichnen, Aufdecken): nur Blit.
+ * 2. Der andere Platz zeigt sie (F11 hin und zurueck
+ *    ohne Eingabe dazwischen): Platz wechseln, nur
+ *    Blit - kein Neuaufbau, keine neue Bitmap.
+ * 3. Sonst: Uebergangsbild aus der alten Szene zeigen,
+ *    neue Szene im anderen Platz aufbauen (seine Bitmap
+ *    wird bei gleicher Groesse wiederverwendet statt
+ *    neu angelegt) und am Stueck ersetzen. Die alte
+ *    Szene bleibt dabei in ihrem Platz stehen und ist
+ *    beim Zurueckschalten wieder da, solange keine
+ *    Eingabe die Zustands-Nummer weitergezaehlt hat.
+ * Nur wenn fuer den zweiten Platz kein Speicher da ist,
+ * wird nach dem Uebergangsbild die alte Szene geopfert
+ * und im aktuellen Platz gebaut; geht auch das nicht,
+ * wird wie in 1.0 direkt gezeichnet. curGs ist der
+ * Bildschirm-Kontext. Das System beschraenkt den Blit
+ * beim Neuzeichnen auf den freigelegten Ausschnitt. */
 static void
 PaintBuffered(void)
 {
     GStateHandle screenGs = curGs;
-    if (!sBufValid || sBufW != W || sBufH != H
-        || sBufRgb != sRgb) {
-        /* Neue Szene noetig: erst das Uebergangsbild aus
-         * der alten Szene zeigen, dann in Ruhe aufbauen. */
+    int other = 1 - sSlot;
+    if (SlotReusable(sSlot)
+        || (sBufBlock && sBufGs && sBufW == W && sBufH == H
+            && sBufRgb == sRgb && sBufValid
+            && sSlotGen == sSceneGen)) {
+        /* Fall 1: aktuelle Szene steht schon. Der zweite
+         * Teil deckt den Spiegel ab, falls der Platz
+         * gerade erst beschrieben wurde. */
+        RefreshLcdGeom();
+    } else if (SlotReusable(other)) {
+        /* Fall 2: gespeicherte Szene der anderen Groesse. */
+        StoreSlot();
+        LoadSlot(other);
+        RefreshLcdGeom();
+    } else {
+        TiSceneSlot *target;
+        /* Fall 3: erst Uebergangsbild, dann aufbauen. */
         PaintTransition();
-    }
-    if (!EnsureBuffer()) {
-        PaintAll();
-        PaintGraphOverlay();
-        return;
-    }
-    if (!sBufValid) {
+        StoreSlot();
+        target = &sSlots[other];
+        if (!(target->block && target->gs
+              && target->w == W && target->h == H
+              && target->rgb == sRgb)) {
+            if (!AllocSlot(other)) {
+                /* Kein Speicher fuer den zweiten Platz:
+                 * Uebergangsbild steht schon, jetzt die
+                 * alte Szene opfern und hier bauen. */
+                if (!AllocSlot(sSlot)) {
+                    sBufBlock = NullHandle;
+                    sBufGs = NullHandle;
+                    sBufW = sBufH = 0;
+                    sBufValid = FALSE;
+                    sBufHasScene = FALSE;
+                    sCacheStateValid = 0;
+                    sSlotGen = 0;
+                    PaintAll();
+                    PaintGraphOverlay();
+                    return;
+                }
+                other = sSlot;
+            }
+        }
+        LoadSlot(other);
         curGs = sBufGs;
         PaintAll();
         curGs = screenGs;
@@ -2701,10 +3042,21 @@ RedrawChange(void)
 
     if (!BeginDirect()) return;
     if (!EnsureBuffer() || !sBufValid || !sCacheStateValid) {
+        /* Vollaufbau: Neue Zustands-Nummer gilt schon
+         * fuer die entstehende Szene (1.9.2). */
+        sSceneGen++;
+        if (sSceneGen == 0) sSceneGen = 1;
         PaintBuffered();
         EndDirect();
         return;
     }
+    /* Diese Eingabe aendert den Zustand: Die andere
+     * gespeicherte Szene zeigt ab jetzt einen alten
+     * Stand und darf nicht mehr wiederverwendet werden
+     * (1.9.2). Die aktuelle Szene bekommt die neue
+     * Nummer unten in SnapshotCache. */
+    sSceneGen++;
+    if (sSceneGen == 0) sSceneGen = 1;
     BodyRect(W, H, &bl, &bt, &br, &bb);
     now = CurState();
     flags = TiDirtyFlags(&sCacheState, &now, sGraphClean);
@@ -2832,7 +3184,7 @@ ClampState(void)
     if (sHistN > 12) sHistN = 12;
     if (sDrawN < 0) sDrawN = 0;
     if (sDrawN > NDRAW) sDrawN = NDRAW;
-    if (tiFuncMode < 0 || tiFuncMode > 3) tiFuncMode = 0;
+    if (tiFunctionMode < 0 || tiFunctionMode > 3) tiFunctionMode = 0;
 }
 
 /* Aktueller Editier-Puffer je Bildschirm und sein Cursor. */
@@ -2963,10 +3315,10 @@ static void
 SetFieldNum(int idx, const char *lbl, double v)
 {
     char buf[40];
-    int saveFix = tiFix;
-    tiFix = -1;
+    int saveFix = tiFixDecimals;
+    tiFixDecimals = -1;
     FmtNum(v, buf);
-    tiFix = saveFix;
+    tiFixDecimals = saveFix;
     SetField(idx, lbl, buf);
 }
 
@@ -2988,11 +3340,11 @@ GoScreen(int scr)
     /* Die Beschriftung haengt vom Funktionsmodus ab:
      * parametrisch X1T=/Y1T= paarweise, polar r1=..r3=,
      * Folge u(n)/v(n), sonst Y1..Y0. "/=" zeigt eine
-     * ausgeschaltete Funktion an (tiYOn), "=" eine aktive.
+     * ausgeschaltete Funktion an (tiYFunctionOn), "=" eine aktive.
      * sFieldCur ans Textende, damit man gleich weiter-
      * schreiben kann. */
     case SCR_YEDIT:
-        if (tiFuncMode == 1) {
+        if (tiFunctionMode == 1) {
             sFieldN = 6;
             for (i = 0; i < 3; i++) {
                 char lbl[24];
@@ -3000,14 +3352,14 @@ GoScreen(int scr)
                 sappend(lbl, "X", 24);
                 appendLong(lbl, i + 1, 24);
                 sappend(lbl, "T=", 24);
-                SetField(2 * i, lbl, tiPar[i][0]);
+                SetField(2 * i, lbl, tiParametricExprs[i][0]);
                 lbl[0] = 0;
                 sappend(lbl, "Y", 24);
                 appendLong(lbl, i + 1, 24);
                 sappend(lbl, "T=", 24);
-                SetField(2 * i + 1, lbl, tiPar[i][1]);
+                SetField(2 * i + 1, lbl, tiParametricExprs[i][1]);
             }
-        } else if (tiFuncMode == 2) {
+        } else if (tiFunctionMode == 2) {
             sFieldN = 3;
             for (i = 0; i < 3; i++) {
                 char lbl[24];
@@ -3015,21 +3367,21 @@ GoScreen(int scr)
                 sappend(lbl, "r", 24);
                 appendLong(lbl, i + 1, 24);
                 sappend(lbl, "=", 24);
-                SetField(i, lbl, tiPol[i]);
+                SetField(i, lbl, tiPolarExprs[i]);
             }
-        } else if (tiFuncMode == 3) {
+        } else if (tiFunctionMode == 3) {
             sFieldN = 2;
-            SetField(0, "u(n)=", tiSeqF[0]);
-            SetField(1, "v(n)=", tiSeqF[1]);
+            SetField(0, "u(n)=", tiSequenceExprs[0]);
+            SetField(1, "v(n)=", tiSequenceExprs[1]);
         } else {
             sFieldN = NYFUNC;
             for (i = 0; i < NYFUNC; i++) {
                 char lbl[24];
                 lbl[0] = 0;
-                sappend(lbl, tiYOn[i] ? "Y" : "Y", 24);
+                sappend(lbl, tiYFunctionOn[i] ? "Y" : "Y", 24);
                 appendLong(lbl, i == 9 ? 0 : i + 1, 24);
-                sappend(lbl, tiYOn[i] ? "=" : "/=", 24);
-                SetField(i, lbl, tiY[i]);
+                sappend(lbl, tiYFunctionOn[i] ? "=" : "/=", 24);
+                SetField(i, lbl, tiYFunctions[i]);
             }
         }
         sFieldSel = 0;
@@ -3041,28 +3393,28 @@ GoScreen(int scr)
      * nicht dokumentiert. */
     case SCR_WINDOW:
         sFieldN = 7;
-        SetFieldNum(0, "Xmin=", tiXmin);
-        SetFieldNum(1, "Xmax=", tiXmax);
-        SetFieldNum(2, "Xscl=", tiXscl);
-        SetFieldNum(3, "Ymin=", tiYmin);
-        SetFieldNum(4, "Ymax=", tiYmax);
-        SetFieldNum(5, "Yscl=", tiYscl);
+        SetFieldNum(0, "Xmin=", tiXMin);
+        SetFieldNum(1, "Xmax=", tiXMax);
+        SetFieldNum(2, "Xscl=", tiXScale);
+        SetFieldNum(3, "Ymin=", tiYMin);
+        SetFieldNum(4, "Ymax=", tiYMax);
+        SetFieldNum(5, "Yscl=", tiYScale);
         SetFieldNum(6, "Xres=", 1);
         sFieldSel = 0;
         sFieldCur = slen(sFieldBuf[0]);
         break;
     case SCR_TBLSET:
         sFieldN = 3;
-        SetFieldNum(0, "TblStart=", tiTblStart);
-        SetFieldNum(1, "DeltaTbl=", tiTblDelta);
-        SetField(2, "Indpnt:", tiTblAsk ? "Ask" : "Auto");
+        SetFieldNum(0, "TblStart=", tiTableStart);
+        SetFieldNum(1, "DeltaTbl=", tiTableDelta);
+        SetField(2, "Indpnt:", tiTableAsk ? "Ask" : "Auto");
         sFieldSel = 0;
         sFieldCur = slen(sFieldBuf[0]);
         break;
     case SCR_FINANCE: {
         static const char *lbl[5] = { "N=", "I%=", "PV=", "PMT=", "FV=" };
         sFieldN = 5;
-        for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvm[i]);
+        for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvmValues[i]);
         sFieldSel = 0;
         sFieldCur = slen(sFieldBuf[0]);
         break;
@@ -3074,7 +3426,7 @@ GoScreen(int scr)
             lbl[0] = 0;
             appendLong(lbl, i + 1, 24);
             sappend(lbl, ":", 24);
-            SetField(i, lbl, tiProg[sProgSel][i]);
+            SetField(i, lbl, tiPrograms[sProgSel][i]);
         }
         sFieldSel = 0;
         sFieldCur = slen(sFieldBuf[0]);
@@ -3128,20 +3480,20 @@ CommitFields(void)
     Val v;
     switch (sScreen) {
     case SCR_YEDIT:
-        if (tiFuncMode == 1) {
+        if (tiFunctionMode == 1) {
             for (i = 0; i < 3; i++) {
-                scopy(tiPar[i][0], sFieldBuf[2 * i], EXPRMAX);
-                scopy(tiPar[i][1], sFieldBuf[2 * i + 1], EXPRMAX);
+                scopy(tiParametricExprs[i][0], sFieldBuf[2 * i], EXPRMAX);
+                scopy(tiParametricExprs[i][1], sFieldBuf[2 * i + 1], EXPRMAX);
             }
-        } else if (tiFuncMode == 2) {
+        } else if (tiFunctionMode == 2) {
             for (i = 0; i < 3; i++)
-                scopy(tiPol[i], sFieldBuf[i], EXPRMAX);
-        } else if (tiFuncMode == 3) {
-            scopy(tiSeqF[0], sFieldBuf[0], EXPRMAX);
-            scopy(tiSeqF[1], sFieldBuf[1], EXPRMAX);
+                scopy(tiPolarExprs[i], sFieldBuf[i], EXPRMAX);
+        } else if (tiFunctionMode == 3) {
+            scopy(tiSequenceExprs[0], sFieldBuf[0], EXPRMAX);
+            scopy(tiSequenceExprs[1], sFieldBuf[1], EXPRMAX);
         } else {
             for (i = 0; i < NYFUNC; i++)
-                scopy(tiY[i], sFieldBuf[i], EXPRMAX);
+                scopy(tiYFunctions[i], sFieldBuf[i], EXPRMAX);
         }
         return 1;
     case SCR_WINDOW: {
@@ -3149,42 +3501,42 @@ CommitFields(void)
         for (i = 0; i < 7; i++) {
             if (EvalExpr(sFieldBuf[i], 0, 0, &v)) return 0;
             vals[i] = ValReal(&v);
-            if (calcErr) return 0;
+            if (calcError) return 0;
         }
         if (!TiWindowValid(vals[0], vals[1], vals[2],
                            vals[3], vals[4], vals[5])) {
-            calcErr = ERR_DOMAIN;
+            calcError = ERR_DOMAIN;
             return 0;
         }
-        tiXmin = vals[0]; tiXmax = vals[1]; tiXscl = vals[2];
-        tiYmin = vals[3]; tiYmax = vals[4]; tiYscl = vals[5];
+        tiXMin = vals[0]; tiXMax = vals[1]; tiXScale = vals[2];
+        tiYMin = vals[3]; tiYMax = vals[4]; tiYScale = vals[5];
         return 1;
     }
     case SCR_TBLSET:
         if (EvalExpr(sFieldBuf[0], 0, 0, &v)) return 0;
-        tiTblStart = ValReal(&v);
+        tiTableStart = ValReal(&v);
         if (EvalExpr(sFieldBuf[1], 0, 0, &v)) return 0;
-        tiTblDelta = ValReal(&v);
-        if (!dfinite(tiTblStart) || !dfinite(tiTblDelta)
-            || tiTblDelta == 0) {
-            calcErr = ERR_DOMAIN;
+        tiTableDelta = ValReal(&v);
+        if (!dfinite(tiTableStart) || !dfinite(tiTableDelta)
+            || tiTableDelta == 0) {
+            calcError = ERR_DOMAIN;
             return 0;
         }
-        tiTblAsk = sFieldBuf[2][0] == 'A' && sFieldBuf[2][1] == 's';
-        return calcErr == ERR_NONE;
+        tiTableAsk = sFieldBuf[2][0] == 'A' && sFieldBuf[2][1] == 's';
+        return calcError == ERR_NONE;
     case SCR_FINANCE:
         for (i = 0; i < 5; i++) {
             if (EvalExpr(sFieldBuf[i], 0, 0, &v)) return 0;
-            tiTvm[i] = ValReal(&v);
-            if (calcErr || !dfinite(tiTvm[i])) {
-                calcErr = ERR_DOMAIN;
+            tiTvmValues[i] = ValReal(&v);
+            if (calcError || !dfinite(tiTvmValues[i])) {
+                calcError = ERR_DOMAIN;
                 return 0;
             }
         }
         return 1;
     case SCR_PRGMEDIT:
         for (i = 0; i < PROGLINES; i++)
-            scopy(tiProg[sProgSel][i], sFieldBuf[i], 64);
+            scopy(tiPrograms[sProgSel][i], sFieldBuf[i], 64);
         return 1;
     default:
         return 1;
@@ -3251,7 +3603,7 @@ EvalHome(void)
     r = EvalStatement(sEdit, out, 80);
     if (r < 0) {
         scopy(sErrExpr, sEdit, EXPRMAX);
-        sErrShow = 1; sErrCode = calcErr;
+        sErrShow = 1; sErrCode = calcError;
         sErrSel = 0;
         RedrawChange();
         return;
@@ -3260,18 +3612,18 @@ EvalHome(void)
         /* Matrix-Ergebnis als Textzeilen in den Verlauf */
         int row, col;
         out[0] = 0;
-        for (row = 0; row < tiResMatR && row < 3; row++) {
+        for (row = 0; row < tiResultMatrixRows && row < 3; row++) {
             if (row) sappend(out, " / ", 80);
             sappend(out, "[", 80);
-            for (col = 0; col < tiResMatC; col++) {
+            for (col = 0; col < tiResultMatrixCols; col++) {
                 char t[40];
                 if (col) sappend(out, " ", 80);
-                FmtNum(tiResMat[row][col], t);
+                FmtNum(tiResultMatrix[row][col], t);
                 sappend(out, t, 80);
             }
             sappend(out, "]", 80);
         }
-        if (tiResMatR > 3) sappend(out, " ...", 80);
+        if (tiResultMatrixRows > 3) sappend(out, " ...", 80);
     }
     if (sHistN >= 12) {
         for (i = 0; i < 11; i++) {
@@ -3613,8 +3965,8 @@ static void
 SetWindow(double xmin, double xmax, double xscl,
           double ymin, double ymax, double yscl)
 {
-    tiXmin = xmin; tiXmax = xmax; tiXscl = xscl;
-    tiYmin = ymin; tiYmax = ymax; tiYscl = yscl;
+    tiXMin = xmin; tiXMax = xmax; tiXScale = xscl;
+    tiYMin = ymin; tiYMax = ymax; tiYScale = yscl;
     sTrace = 0;
     GoScreen(SCR_GRAPH);
 }
@@ -3637,27 +3989,27 @@ DoAction(int act)
         SetWindow(-47.0 / 10, 47.0 / 10, 1, -31.0 / 10, 31.0 / 10, 1);
         return;
     case ACT_ZOOM_SQR: {
-        double cx = (tiXmin + tiXmax) / 2, cy = (tiYmin + tiYmax) / 2;
-        double w = tiXmax - tiXmin;
+        double cx = (tiXMin + tiXMax) / 2, cy = (tiYMin + tiYMax) / 2;
+        double w = tiXMax - tiXMin;
         /* Quadratisch zum Display-Verhaeltnis (ca. 3:2) */
-        SetWindow(cx - w / 2, cx + w / 2, tiXscl,
-                  cy - w / 3, cy + w / 3, tiYscl);
+        SetWindow(cx - w / 2, cx + w / 2, tiXScale,
+                  cy - w / 3, cy + w / 3, tiYScale);
         return;
     }
     case ACT_ZOOM_IN: case ACT_ZOOM_OUT: {
         double f = act == ACT_ZOOM_IN ? 0.25 : 4;
-        double cx = sTrace ? sTraceX : (tiXmin + tiXmax) / 2;
-        double cy = (tiYmin + tiYmax) / 2;
-        double w = (tiXmax - tiXmin) * f, h = (tiYmax - tiYmin) * f;
-        SetWindow(cx - w / 2, cx + w / 2, tiXscl,
-                  cy - h / 2, cy + h / 2, tiYscl);
+        double cx = sTrace ? sTraceX : (tiXMin + tiXMax) / 2;
+        double cy = (tiYMin + tiYMax) / 2;
+        double w = (tiXMax - tiXMin) * f, h = (tiYMax - tiYMin) * f;
+        SetWindow(cx - w / 2, cx + w / 2, tiXScale,
+                  cy - h / 2, cy + h / 2, tiYScale);
         return;
     }
     case ACT_ZOOM_BOX:
         sZoomBox = 1;
         sTrace = 1;
-        if (!tiY[0][0]) sTraceFunc = 0;
-        sTraceX = (tiXmin + tiXmax) / 2;
+        if (!tiYFunctions[0][0]) sTraceFunc = 0;
+        sTraceX = (tiXMin + tiXMax) / 2;
         GoScreen(SCR_GRAPH);
         sZoomBox = 1;
         sTrace = 1;
@@ -3665,14 +4017,14 @@ DoAction(int act)
         return;
     case ACT_ZOOM_STAT: {
         double mnx = 0, mxx = 1, mny = 0, mxy = 1;
-        int n = tiListLen[0], m = tiListLen[1];
+        int n = tiListLengths[0], m = tiListLengths[1];
         for (i = 0; i < n; i++) {
-            if (i == 0 || tiList[0][i] < mnx) mnx = tiList[0][i];
-            if (i == 0 || tiList[0][i] > mxx) mxx = tiList[0][i];
+            if (i == 0 || tiLists[0][i] < mnx) mnx = tiLists[0][i];
+            if (i == 0 || tiLists[0][i] > mxx) mxx = tiLists[0][i];
         }
         for (i = 0; i < m; i++) {
-            if (i == 0 || tiList[1][i] < mny) mny = tiList[1][i];
-            if (i == 0 || tiList[1][i] > mxy) mxy = tiList[1][i];
+            if (i == 0 || tiLists[1][i] < mny) mny = tiLists[1][i];
+            if (i == 0 || tiLists[1][i] > mxy) mxy = tiLists[1][i];
         }
         if (mxx <= mnx) mxx = mnx + 1;
         if (mxy <= mny) mxy = mny + 1;
@@ -3702,9 +4054,9 @@ DoAction(int act)
         /* Erste aktive Funktion nehmen, wenn TRACE aus ist */
         if (!sTrace) {
             for (i = 0; i < NYFUNC; i++)
-                if (tiYOn[i] && tiY[i][0]) { yi = i; break; }
+                if (tiYFunctionOn[i] && tiYFunctions[i][0]) { yi = i; break; }
         }
-        x = sTrace ? sTraceX : (tiXmin + tiXmax) / 2;
+        x = sTrace ? sTraceX : (tiXMin + tiXMax) / 2;
         GoScreen(SCR_GRAPH);
         sTrace = 1;
         sTraceFunc = yi;
@@ -3736,11 +4088,11 @@ DoAction(int act)
             sGraphMsg[0] = 0;
             sappend(sGraphMsg, "dy/dx=", 64);
             FmtNum(d, t); sappend(sGraphMsg, t, 64);
-            calcErr = ERR_NONE;
+            calcError = ERR_NONE;
         } else {
             int y2 = -1;
             for (i = 0; i < NYFUNC; i++)
-                if (i != yi && tiYOn[i] && tiY[i][0]) { y2 = i; break; }
+                if (i != yi && tiYFunctionOn[i] && tiYFunctions[i][0]) { y2 = i; break; }
             if (y2 < 0) {
                 scopy(sGraphMsg, "Nur eine Funktion", 64);
             } else if (GraphIntersect(yi, y2, x, &x, &y)) {
@@ -3767,8 +4119,8 @@ DoAction(int act)
             ShowInfo("1-Var Stats", "L1 ist leer", 0, 0, 0);
             return;
         }
-        tiStatMean = mean; tiStatSx = sx;
-        tiStatSigma = sigma; tiStatN = n;
+        tiStatMean = mean; tiStatSampleStdDev = sx;
+        tiStatPopulationStdDev = sigma; tiStatCount = n;
         ListQuartiles(0, &q1, &med, &q3);
         l1[0] = 0; sappend(l1, "mean=", 64);
         FmtNum(mean, t); sappend(l1, t, 64);
@@ -3798,7 +4150,7 @@ DoAction(int act)
         return;
     }
         /* Alle Regressionen lesen L1/L2 und schreiben
-         * tiRegA/B/C/R; Exp/Pwr/Ln laufen ueber dieselbe
+         * tiRegressionA/B/C/R; Exp/Pwr/Ln laufen ueber dieselbe
          * TransReg mit Modus 0/1/2 (Transformieren,
          * lineare Regression, zuruecktransformieren).
          * Angezeigt wird r, bei QuadReg R2 und c. */
@@ -3823,37 +4175,37 @@ DoAction(int act)
             return;
         }
         l1[0] = 0; sappend(l1, "a=", 64);
-        FmtNum(tiRegA, t); sappend(l1, t, 64);
+        FmtNum(tiRegressionA, t); sappend(l1, t, 64);
         l2[0] = 0; sappend(l2, "b=", 64);
-        FmtNum(tiRegB, t); sappend(l2, t, 64);
+        FmtNum(tiRegressionB, t); sappend(l2, t, 64);
         l3[0] = 0;
         if (act == ACT_STAT_QUADREG) {
             sappend(l3, "c=", 64);
-            FmtNum(tiRegC, t); sappend(l3, t, 64);
+            FmtNum(tiRegressionC, t); sappend(l3, t, 64);
             sappend(l3, " R2=", 64);
         } else {
             sappend(l3, "r=", 64);
         }
-        FmtNum(tiRegR, t); sappend(l3, t, 64);
+        FmtNum(tiRegressionR, t); sappend(l3, t, 64);
         ShowInfo(title, l1, l2, l3, 0);
         return;
     }
     case ACT_STAT_SORTA: case ACT_STAT_SORTD: {
-        int j, n = tiListLen[0];
+        int j, n = tiListLengths[0];
         for (i = 0; i < n; i++)
             for (j = i + 1; j < n; j++)
                 if (act == ACT_STAT_SORTA
-                    ? tiList[0][j] < tiList[0][i]
-                    : tiList[0][j] > tiList[0][i]) {
-                    double tmp = tiList[0][i];
-                    tiList[0][i] = tiList[0][j];
-                    tiList[0][j] = tmp;
+                    ? tiLists[0][j] < tiLists[0][i]
+                    : tiLists[0][j] > tiLists[0][i]) {
+                    double tmp = tiLists[0][i];
+                    tiLists[0][i] = tiLists[0][j];
+                    tiLists[0][j] = tmp;
                 }
         GoScreen(SCR_LISTEDIT);
         return;
     }
     case ACT_STAT_CLRLIST:
-        tiListLen[0] = 0;
+        tiListLengths[0] = 0;
         GoScreen(SCR_LISTEDIT);
         return;
     case ACT_MEM_ABOUT: {
@@ -3877,15 +4229,15 @@ DoAction(int act)
         double s2 = gross + teil;
         Val pv;
         char out[80], t[40], hex[17];
-        Cx saveAns = tiAns;
-        int saveErr = calcErr;
+        Cx saveAns = tiAnswer;
+        int saveErr = calcError;
         double parserVal = 0, zahlVal = 0, ansVal;
         if (EvalExpr("1+1", 0, 0, &pv) == 0) parserVal = pv.c.re;
         if (EvalExpr("2", 0, 0, &pv) == 0) zahlVal = pv.c.re;
         EvalStatement("1+1", out, 80);
-        ansVal = tiAns.re;
-        tiAns = saveAns;
-        calcErr = saveErr;
+        ansVal = tiAnswer.re;
+        tiAnswer = saveAns;
+        calcError = saveErr;
         scopy(l1, "FP 1+1=", 48);
         sappend(l1, s1 == 2 ? "2" : "?", 48);
         sappend(l1, " 1234+456=", 48);
@@ -3902,9 +4254,9 @@ DoAction(int act)
         TiHexDouble(parserVal, hex); sappend(l4, hex, 48);
         scopy(l5, "Hex A=", 48);
         TiHexDouble(ansVal, hex); sappend(l5, hex, 48);
-        sappend(l5, " F=", 48); appendLong(l5, tiFix, 48);
-        sappend(l5, " S=", 48); appendLong(l5, tiSci, 48);
-        ShowInfo5("Ti84 1.9", l1, l2, l3, l4, l5);
+        sappend(l5, " F=", 48); appendLong(l5, tiFixDecimals, 48);
+        sappend(l5, " S=", 48); appendLong(l5, tiSciNotation, 48);
+        ShowInfo5("Ti84 1.9.2", l1, l2, l3, l4, l5);
         return;
     }
     case ACT_MEM_CHECK:
@@ -3942,8 +4294,8 @@ DoAction(int act)
             sDrawTxt[k][0] = 0;
             if (act == ACT_DRAW_LINE) {
                 sDrawKind[k] = 1;
-                sDrawP[k][0] = tiXmin; sDrawP[k][1] = tiYmin;
-                sDrawP[k][2] = tiXmax; sDrawP[k][3] = tiYmax;
+                sDrawP[k][0] = tiXMin; sDrawP[k][1] = tiYMin;
+                sDrawP[k][2] = tiXMax; sDrawP[k][3] = tiYMax;
             } else if (act == ACT_DRAW_HORZ) {
                 sDrawKind[k] = 2; sDrawP[k][0] = 0;
             } else if (act == ACT_DRAW_VERT) {
@@ -3953,13 +4305,13 @@ DoAction(int act)
             } else if (act == ACT_DRAW_CIRCLE) {
                 sDrawKind[k] = 5;
                 sDrawP[k][0] = 0; sDrawP[k][1] = 0;
-                sDrawP[k][2] = (tiXmax - tiXmin) / 4;
+                sDrawP[k][2] = (tiXMax - tiXMin) / 4;
             } else if (act == ACT_DRAW_SHADE) {
                 sDrawKind[k] = 6;
             } else {
                 sDrawKind[k] = 7;
-                sDrawP[k][0] = tiXmin + (tiXmax - tiXmin) * 0.1;
-                sDrawP[k][1] = tiYmax - (tiYmax - tiYmin) * 0.1;
+                sDrawP[k][0] = tiXMin + (tiXMax - tiXMin) * 0.1;
+                sDrawP[k][1] = tiYMax - (tiYMax - tiYMin) * 0.1;
                 scopy(sDrawTxt[k], "Ti84", 32);
             }
         }
@@ -4033,7 +4385,7 @@ LeaveFields(void)
         || sScreen == SCR_PRGMEDIT) {
         if (!CommitFields()) {
             scopy(sErrExpr, sFieldBuf[sFieldSel], EXPRMAX);
-            sErrShow = 1; sErrCode = calcErr;
+            sErrShow = 1; sErrCode = calcError;
             sErrSel = 0;
             RedrawChange();
             return 0;
@@ -4053,12 +4405,12 @@ ValidateYOrError(void)
 {
     int err = ERR_NONE;
     int yi;
-    if (tiFuncMode != 0) return 1;
+    if (tiFunctionMode != 0) return 1;
     yi = FirstBadYFunc(&err);
     if (yi < 0) return 1;
-    calcErr = err;
-    scopy(sErrExpr, tiY[yi], EXPRMAX);
-    sErrShow = 1; sErrCode = calcErr;
+    calcError = err;
+    scopy(sErrExpr, tiYFunctions[yi], EXPRMAX);
+    sErrShow = 1; sErrCode = calcError;
     sErrSel = 1;    /* Goto ist die sinnvolle Vorauswahl */
     if (sScreen == SCR_YEDIT) {
         sFieldSel = yi;
@@ -4083,7 +4435,7 @@ SwitchScreen(int scr)
             GoScreen(SCR_YEDIT);
             sFieldSel = yi;
             sFieldCur = slen(sFieldBuf[yi]);
-            /* FirstBadYFunc setzt calcErr zurueck; der
+            /* FirstBadYFunc setzt calcError zurueck; der
              * Schnappschuss aus ValidateYOrError gilt. */
             sErrShow = 1; sErrCode = savedErr;
             sErrSel = 1;
@@ -4102,19 +4454,19 @@ CommitCell(void)
     Val v;
     if (!sCellBuf[0]) return;
     if (EvalExpr(sCellBuf, 0, 0, &v)) {
-        sErrShow = 1; sErrCode = calcErr;
+        sErrShow = 1; sErrCode = calcError;
         sErrSel = 0;
         scopy(sErrExpr, sCellBuf, EXPRMAX);
         return;
     }
     if (sScreen == SCR_LISTEDIT) {
-        while (tiListLen[sListCol] <= sListRow)
-            tiList[sListCol][tiListLen[sListCol]++] = 0;
-        tiList[sListCol][sListRow] = ValReal(&v);
+        while (tiListLengths[sListCol] <= sListRow)
+            tiLists[sListCol][tiListLengths[sListCol]++] = 0;
+        tiLists[sListCol][sListRow] = ValReal(&v);
     } else if (sScreen == SCR_MATEDIT) {
-        tiMat[sMatSel][sMatRow][sMatCol] = ValReal(&v);
+        tiMatrices[sMatSel][sMatRow][sMatCol] = ValReal(&v);
     }
-    calcErr = ERR_NONE;
+    calcError = ERR_NONE;
     sCellBuf[0] = 0;
     sCellCur = 0;
 }
@@ -4127,7 +4479,7 @@ EnterKey(void)
     ClampState();
     if (sErrShow) {
         sErrShow = 0;
-        calcErr = ERR_NONE;
+        calcError = ERR_NONE;
         if (sErrSel == 1) {
             /* Goto: Ausdruck zur Korrektur zurueckholen */
             if (sScreen == SCR_HOME) {
@@ -4152,15 +4504,15 @@ EnterKey(void)
      * bzw. TABLE). Gespeichert wird beim Verlassen
      * ueber LeaveFields/CommitFields, nicht hier. */
     case SCR_YEDIT:
-        if (tiFuncMode == 0 && sFieldCur == 0) {
+        if (tiFunctionMode == 0 && sFieldCur == 0) {
             /* Auf dem Gleichheitszeichen: Funktion an/aus */
-            tiYOn[sFieldSel] = !tiYOn[sFieldSel];
+            tiYFunctionOn[sFieldSel] = !tiYFunctionOn[sFieldSel];
             {
                 char lbl[24];
                 lbl[0] = 0;
                 sappend(lbl, "Y", 24);
                 appendLong(lbl, sFieldSel == 9 ? 0 : sFieldSel + 1, 24);
-                sappend(lbl, tiYOn[sFieldSel] ? "=" : "/=", 24);
+                sappend(lbl, tiYFunctionOn[sFieldSel] ? "=" : "/=", 24);
                 scopy(sFieldLbl[sFieldSel], lbl, 24);
             }
             RedrawChange();
@@ -4190,10 +4542,10 @@ EnterKey(void)
     case SCR_FINANCE:
         if (CommitFields() && TvmSolve(sFieldSel)) {
             static const char *lbl[5] = { "N=", "I%=", "PV=", "PMT=", "FV=" };
-            for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvm[i]);
+            for (i = 0; i < 5; i++) SetFieldNum(i, lbl[i], tiTvmValues[i]);
             sFieldCur = slen(sFieldBuf[sFieldSel]);
         } else {
-            sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+            sErrShow = 1; sErrCode = calcError; sErrSel = 0;
             scopy(sErrExpr, sFieldBuf[sFieldSel], EXPRMAX);
         }
         RedrawChange();
@@ -4212,7 +4564,7 @@ EnterKey(void)
         int num;
         char l1[64], l2[64], l3[64], t[40];
         if (EvalExpr(sFieldBuf[0], 0, 0, &v)) {
-            sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+            sErrShow = 1; sErrCode = calcError; sErrSel = 0;
             RedrawChange();
             return;
         }
@@ -4224,12 +4576,12 @@ EnterKey(void)
         l1[0] = 0;
         appendLong(l1, num, 64);
         sappend(l1, " ", 64);
-        sappend(l1, elemSym[num - 1], 64);
+        sappend(l1, elementSymbols[num - 1], 64);
         sappend(l1, " ", 64);
-        sappend(l1, elemName[num - 1], 64);
+        sappend(l1, elementNames[num - 1], 64);
         l2[0] = 0;
         sappend(l2, "Atommasse ", 64);
-        FmtNum(elemMass[num - 1], t);
+        FmtNum(elementMasses[num - 1], t);
         sappend(l2, t, 64);
         sappend(l2, " u", 64);
         l3[0] = 0;
@@ -4249,7 +4601,7 @@ EnterKey(void)
             Val v;
             double val;
             if (EvalExpr(sEdit[0] ? sEdit : "0", 0, 0, &v)) {
-                sErrShow = 1; sErrCode = calcErr; sErrSel = 0;
+                sErrShow = 1; sErrCode = calcError; sErrSel = 0;
                 RedrawChange();
                 return;
             }
@@ -4258,7 +4610,7 @@ EnterKey(void)
             if (sCalcPrompt == ACT_CALC_VALUE) {
                 int yi = sTraceFunc;
                 double y;
-                calcErr = ERR_NONE;
+                calcError = ERR_NONE;
                 y = EvalYAt(yi, val);
                 sTrace = 1;
                 sTraceX = val;
@@ -4268,10 +4620,10 @@ EnterKey(void)
                     char t[40];
                     FmtNum(val, t); sappend(sGraphMsg, t, 64);
                     sappend(sGraphMsg, " Y=", 64);
-                    if (calcErr) sappend(sGraphMsg, "ERR", 64);
+                    if (calcError) sappend(sGraphMsg, "ERR", 64);
                     else { FmtNum(y, t); sappend(sGraphMsg, t, 64); }
                 }
-                calcErr = ERR_NONE;
+                calcError = ERR_NONE;
                 sCalcPrompt = 0;
             } else if (sCalcStep == 0) {
                 sCalcX1 = val;
@@ -4283,10 +4635,10 @@ EnterKey(void)
                 sappend(sGraphMsg, "Integral=", 64);
                 {
                     char t[40];
-                    if (calcErr) sappend(sGraphMsg, "ERR", 64);
+                    if (calcError) sappend(sGraphMsg, "ERR", 64);
                     else { FmtNum(integ, t); sappend(sGraphMsg, t, 64); }
                 }
-                calcErr = ERR_NONE;
+                calcError = ERR_NONE;
                 sCalcPrompt = 0;
             }
             RedrawChange();
@@ -4311,7 +4663,7 @@ EnterKey(void)
             double y1 = sZoomY1 < sCursorY ? sCursorY : sZoomY1;
             sZoomBox = 0;
             if (x1 > x0 && y1 > y0)
-                SetWindow(x0, x1, tiXscl, y0, y1, tiYscl);
+                SetWindow(x0, x1, tiXScale, y0, y1, tiYScale);
             else
                 RedrawChange();
             return;
@@ -4329,9 +4681,9 @@ EnterKey(void)
         CommitCell();
         if (!sErrShow) {
             sMatCol++;
-            if (sMatCol >= tiMatC[sMatSel]) {
+            if (sMatCol >= tiMatrixCols[sMatSel]) {
                 sMatCol = 0;
-                if (sMatRow < tiMatR[sMatSel] - 1) sMatRow++;
+                if (sMatRow < tiMatrixRows[sMatSel] - 1) sMatRow++;
             }
         }
         RedrawChange();
@@ -4421,24 +4773,24 @@ ArrowKey(int dir)
         else if (dir == 2 || dir == 3) {
             int d = dir == 3 ? 1 : -1;
             switch (sModeRow) {
-            case 0: tiSci = (tiSci + d + 3) % 3; break;
+            case 0: tiSciNotation = (tiSciNotation + d + 3) % 3; break;
             case 1:
-                tiFix += d;
-                if (tiFix < -1) tiFix = 9;
-                if (tiFix > 9) tiFix = -1;
+                tiFixDecimals += d;
+                if (tiFixDecimals < -1) tiFixDecimals = 9;
+                if (tiFixDecimals > 9) tiFixDecimals = -1;
                 break;
-            case 2: tiDeg = !tiDeg; break;
-            case 3: tiFuncMode = (tiFuncMode + d + 4) % 4; break;
-            case 4: tiDot = !tiDot; break;
+            case 2: tiDegreeMode = !tiDegreeMode; break;
+            case 3: tiFunctionMode = (tiFunctionMode + d + 4) % 4; break;
+            case 4: tiDotMode = !tiDotMode; break;
             case 5: sSimul = !sSimul; break;
-            case 6: tiCplx = (tiCplx + d + 3) % 3; break;
+            case 6: tiComplexMode = (tiComplexMode + d + 3) % 3; break;
             case 7: sSplit = (sSplit + d + 3) % 3; break;
             }
         }
         break;
     case SCR_GRAPH: {
-        double dx = (tiXmax - tiXmin) / 50;
-        double dy = (tiYmax - tiYmin) / 50;
+        double dx = (tiXMax - tiXMin) / 50;
+        double dy = (tiYMax - tiYMin) / 50;
         sGraphMsg[0] = 0;
         if (dir == 2) sTraceX -= dx;
         else if (dir == 3) sTraceX += dx;
@@ -4450,13 +4802,13 @@ ArrowKey(int dir)
             int step = dir == 1 ? 1 : -1;
             for (i = 0; i < NYFUNC; i++) {
                 sTraceFunc = (sTraceFunc + step + NYFUNC) % NYFUNC;
-                if (tiYOn[sTraceFunc] && tiY[sTraceFunc][0]) break;
+                if (tiYFunctionOn[sTraceFunc] && tiYFunctions[sTraceFunc][0]) break;
             }
         }
-        if (sTraceX < tiXmin) sTraceX = tiXmin;
-        if (sTraceX > tiXmax) sTraceX = tiXmax;
-        if (sCursorY < tiYmin) sCursorY = tiYmin;
-        if (sCursorY > tiYmax) sCursorY = tiYmax;
+        if (sTraceX < tiXMin) sTraceX = tiXMin;
+        if (sTraceX > tiXMax) sTraceX = tiXMax;
+        if (sCursorY < tiYMin) sCursorY = tiYMin;
+        if (sCursorY > tiYMax) sCursorY = tiYMax;
         if (!sTrace && !sZoomBox) {
             char t[40];
             sGraphMsg[0] = 0;
@@ -4485,9 +4837,9 @@ ArrowKey(int dir)
     case SCR_MATEDIT:
         CommitCell();
         if (dir == 0 && sMatRow > 0) sMatRow--;
-        else if (dir == 1 && sMatRow < tiMatR[sMatSel] - 1) sMatRow++;
+        else if (dir == 1 && sMatRow < tiMatrixRows[sMatSel] - 1) sMatRow++;
         else if (dir == 2 && sMatCol > 0) sMatCol--;
-        else if (dir == 3 && sMatCol < tiMatC[sMatSel] - 1) sMatCol++;
+        else if (dir == 3 && sMatCol < tiMatrixCols[sMatSel] - 1) sMatCol++;
         break;
     case SCR_CATALOG:
         if (dir == 0 && sCatSel > 0) sCatSel--;
@@ -4555,7 +4907,7 @@ ClearKey(void)
     ClampState();
     if (sErrShow) {
         sErrShow = 0;
-        calcErr = ERR_NONE;
+        calcError = ERR_NONE;
         sScreen = SCR_HOME;
         RedrawChange();
         return;
@@ -4645,9 +4997,9 @@ NormalInsert(int key)
     case K_X2: return "^2";
     case K_STO: return "->";
     case K_XTN:
-        return tiFuncMode == 1 ? "T"
-             : tiFuncMode == 2 ? "theta"
-             : tiFuncMode == 3 ? "N" : "X";
+        return tiFunctionMode == 1 ? "T"
+             : tiFunctionMode == 2 ? "theta"
+             : tiFunctionMode == 3 ? "N" : "X";
     default: return 0;
     }
 }
@@ -4852,15 +5204,15 @@ PressKey(int key)
         if (LeaveFields() && ValidateYOrError()) {
             GoScreen(SCR_GRAPH);
             sTrace = 1;
-            if (!tiY[sTraceFunc][0]) {
+            if (!tiYFunctions[sTraceFunc][0]) {
                 int i;
                 for (i = 0; i < NYFUNC; i++)
-                    if (tiYOn[i] && tiY[i][0]) {
+                    if (tiYFunctionOn[i] && tiYFunctions[i][0]) {
                         sTraceFunc = i;
                         break;
                     }
             }
-            sTraceX = (tiXmin + tiXmax) / 2;
+            sTraceX = (tiXMin + tiXMax) / 2;
             sGraphMsg[0] = 0;
             RedrawChange();
         }
@@ -4868,8 +5220,8 @@ PressKey(int key)
     case K_GRAPH:
         if (LeaveFields() && ValidateYOrError()) {
             GoScreen(SCR_GRAPH);
-            sTraceX = (tiXmin + tiXmax) / 2;
-            sCursorY = (tiYmin + tiYmax) / 2;
+            sTraceX = (tiXMin + tiXMax) / 2;
+            sCursorY = (tiYMin + tiYMax) / 2;
             RedrawChange();
         }
         return;
@@ -4895,10 +5247,10 @@ PressKey(int key)
         if (sScreen == SCR_LISTEDIT) {
             /* Wert loeschen und Liste nachruecken */
             int i;
-            if (sListRow < tiListLen[sListCol]) {
-                for (i = sListRow; i < tiListLen[sListCol] - 1; i++)
-                    tiList[sListCol][i] = tiList[sListCol][i + 1];
-                tiListLen[sListCol]--;
+            if (sListRow < tiListLengths[sListCol]) {
+                for (i = sListRow; i < tiListLengths[sListCol] - 1; i++)
+                    tiLists[sListCol][i] = tiLists[sListCol][i + 1];
+                tiListLengths[sListCol]--;
             }
             RedrawChange();
             return;
